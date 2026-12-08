@@ -20,3 +20,23 @@ jobs:
       - run: npx tsc --noEmit -p frontend
       - working-directory: cloud
         run: npm ci --ignore-scripts && npm test && npx tsc --noEmit
+  browser:
+    # Phase 1 storage test: the OPFS data worker must give exactly the same
+    # stats as the in-memory engine, and keep its data across a reload.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    # WebKit on Linux is not Safari on iPhone; a failure there is a warning
+    # to investigate, not proof the iPhone build is broken.
+    continue-on-error: ${{ matrix.browser == 'webkit' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: npm run test:browser -w frontend -- --browser ${{ matrix.browser }} --days 300

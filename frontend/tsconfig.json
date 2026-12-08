@@ -15,5 +15,5 @@
     "baseUrl": ".",
     "paths": { "@core/*": ["../core/src/*"] }
   },
-  "include": ["src"]
+  "include": ["src", "test-browser"]
 }
