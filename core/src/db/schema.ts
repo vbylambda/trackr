@@ -178,6 +178,15 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
        at  INTEGER NOT NULL
      )`,
   ],
+  // v3: artwork and metadata shared through the sync server (cloud/meta-share.ts).
+  // A row means the server already has this item: sent from here, or received.
+  [
+    `CREATE TABLE IF NOT EXISTS meta_shared (
+       kind TEXT NOT NULL CHECK (kind IN ('track','artist')),
+       id   TEXT NOT NULL,
+       PRIMARY KEY (kind, id)
+     ) WITHOUT ROWID`,
+  ],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

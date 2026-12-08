@@ -168,6 +168,15 @@ export class CloudClient {
   }
 
   /** Makes a one-time pairing code (10 minutes) another device can trade for its own token. */
+  /** Shared artwork/metadata uploads after a cursor (see cloud/meta-share.ts). */
+  metaChanges(after: number): Promise<{ batches: { seq: number; body: string }[]; more: boolean }> {
+    return this.json("GET", `/v1/meta?after=${after}`);
+  }
+
+  pushMeta(items: readonly unknown[]): Promise<{ stored: number }> {
+    return this.json("POST", "/v1/meta", { body: JSON.stringify({ items }), contentType: "application/json" });
+  }
+
   /** Shared settings: every key with its value (JSON text) and when it last changed. */
   getSettings(): Promise<{ items: CloudSetting[] }> {
     return this.json("GET", "/v1/settings");

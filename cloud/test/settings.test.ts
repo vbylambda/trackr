@@ -31,3 +31,18 @@ test("settings: a server without migration 0005 says not_migrated", async () => 
   const s = setup({ migrations: ["0001_init.sql", "0002_reminders.sql", "0003_edits.sql", "0004_devices.sql"] });
   assert.equal((await s.call("/v1/settings")).status, 404);
 });
+
+test("meta: uploads are stored as one row each and paged back verbatim", async () => {
+  const s = setup();
+  const post = (items: unknown) => s.call("/v1/meta", { method: "POST", body: JSON.stringify({ items }), headers: { "Content-Type": "application/json" } });
+  for (let i = 0; i < 10; i++) assert.equal((await post([{ kind: "artist", item: { id: `a${i}`, name: `A${i}` } }])).status, 200);
+  assert.equal((await post([])).status, 400);
+  assert.equal((s.db.raw.prepare("SELECT COUNT(*) AS n FROM meta_batches").get() as { n: number }).n, 10);
+  const p1 = (await (await s.call("/v1/meta?after=0")).json()) as { batches: { seq: number; body: string }[]; more: boolean };
+  assert.equal(p1.batches.length, 8);
+  assert.ok(p1.more);
+  assert.equal(JSON.parse(p1.batches[0]!.body).items[0].item.id, "a0");
+  const p2 = (await (await s.call(`/v1/meta?after=${p1.batches[7]!.seq}`)).json()) as { batches: unknown[]; more: boolean };
+  assert.equal(p2.batches.length, 2);
+  assert.equal(p2.more, false);
+});

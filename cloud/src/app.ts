@@ -455,6 +455,44 @@ async function pushEdits(c: Ctx, req: Request): Promise<Response> {
   return json({ stored: items.length, latest_seq: last?.s ?? 0 });
 }
 
+const MAX_META_BODY_CHARS = 1_500_000; // under D1's 2 MB row limit
+const MAX_META_ITEMS = 1000;
+const META_PAGE_BATCHES = 8;
+
+/** Stores one upload of shared artwork/metadata as a single row. */
+async function pushMeta(c: Ctx, req: Request): Promise<Response> {
+  const text = await req.text();
+  if (text.length > MAX_META_BODY_CHARS) return err(413, "too_large", "Send fewer items per request.");
+  let items: unknown;
+  try {
+    items = (JSON.parse(text) as { items?: unknown }).items;
+  } catch {
+    return err(400, "bad_request", "Body must be JSON.");
+  }
+  if (!Array.isArray(items) || items.length === 0 || items.length > MAX_META_ITEMS) return err(400, "bad_request", `Send 1-${MAX_META_ITEMS} items.`);
+  try {
+    await c.db.prepare("INSERT INTO meta_batches(body, items, created_at) VALUES (?, ?, ?)").bind(text, items.length, c.now()).run();
+  } catch (e) {
+    if (/no such table/i.test(String((e as Error).message ?? e))) return err(404, "not_migrated", "The server's database needs migration 0006 (npm run db:migrate).");
+    throw e;
+  }
+  return json({ stored: items.length });
+}
+
+/** Uploads after a cursor, a few at a time; bodies are passed through as text. */
+async function metaChanges(c: Ctx, req: Request): Promise<Response> {
+  const after = intParam(new URL(req.url), "after", 0, 0, Number.MAX_SAFE_INTEGER);
+  let rows: { seq: number; body: string }[];
+  try {
+    rows = (await c.db.prepare("SELECT seq, body FROM meta_batches WHERE seq > ? ORDER BY seq LIMIT ?").bind(after, META_PAGE_BATCHES).all<{ seq: number; body: string }>()).results;
+  } catch (e) {
+    if (/no such table/i.test(String((e as Error).message ?? e))) return err(404, "not_migrated", "The server's database needs migration 0006 (npm run db:migrate).");
+    throw e;
+  }
+  const batches = rows.map((r) => `{"seq":${r.seq},"body":${JSON.stringify(r.body)}}`).join(",");
+  return rawJson(`{"batches":[${batches}],"more":${rows.length === META_PAGE_BATCHES}}`);
+}
+
 const MAX_SETTINGS = 200;
 const MAX_SETTING_CHARS = 4_000;
 
@@ -775,6 +813,8 @@ async function route(req: Request, env: Env, deps: Deps): Promise<Response> {
     if (path === "/v1/poll" && m === "POST") return json(await pollSpotify(c, "manual"));
     if (path === "/v1/edits" && m === "POST") return await pushEdits(c, req);
     if (path === "/v1/settings" && m === "GET") return await getSettings(c);
+    if (path === "/v1/meta" && m === "GET") return await metaChanges(c, req);
+    if (path === "/v1/meta" && m === "POST") return await pushMeta(c, req);
     if (path === "/v1/settings" && m === "PUT") return await putSettings(c, req);
     if (path === "/v1/reminders/test" && m === "POST") {
       const a = await authRow(c.db);
