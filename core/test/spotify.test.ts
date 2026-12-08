@@ -198,3 +198,76 @@ test("re-syncing the same plays writes nothing that invalidates caches; an empty
   assert.equal((await db.select<{ n: number }>("SELECT COUNT(*) AS n FROM sync_log"))[0]!.n, logBefore);
   assert.equal((await db.select<{ value: string }>("SELECT value FROM kv WHERE key = 'cursor'"))[0]!.value, "7");
 });
+
+test("enrichment: offline or signed-out errors stop the run without using up attempts; one revision bump per batch", async () => {
+  const { dataRevision } = await import("../src/db/schema.js");
+  const db = await freshDb();
+  await importExport(db, [
+    file("Streaming_History_Audio_1.json", [
+      row({ ts: "2024-01-01T00:00:00Z", spotify_track_uri: "spotify:track:a" }),
+      row({ ts: "2024-01-02T00:00:00Z", spotify_track_uri: "spotify:track:b" }),
+    ]),
+  ]);
+  let mode: "offline" | "forbidden" | "ok" = "offline";
+  const { client } = await clientWith((url) => {
+    if (mode === "offline") throw new TypeError("Failed to fetch");
+    if (mode === "forbidden") return { status: 403, body: { error: { status: 403, message: "User not registered in the Developer Dashboard" } } };
+    const id = url.pathname.split("/").pop()!;
+    if (url.pathname.startsWith("/v1/tracks/")) return { status: 200, body: apiTrack(id, `Name ${id}`, A1) };
+    return { status: 200, body: { id, name: "Artist One", images: [{ url: "https://a/640", width: 640, height: 640 }] } };
+  });
+  const q = new EnrichmentQueue(db, client, { sleep: async () => {} });
+  for (const m of ["offline", "forbidden"] as const) {
+    mode = m;
+    const p = await q.run();
+    assert.ok(p.stoppedBy, `${m}: run reports why it stopped`);
+    assert.equal(p.failed, 0);
+    const n = (await db.select<{ n: number }>("SELECT MAX(enrich_attempts) AS n FROM tracks"))[0]!.n;
+    assert.equal(n, 0, `${m}: no attempts used`);
+  }
+  mode = "ok";
+  const before = await dataRevision(db);
+  const p = await q.run();
+  assert.deepEqual([p.tracksDone, p.artistsDone, p.stoppedBy], [2, 1, null]);
+  // One batch of tracks + one batch of artists = two bumps, not three.
+  assert.equal((await dataRevision(db)) - before, 2);
+  const [a] = await db.select<{ image_url: string }>("SELECT image_url FROM artists WHERE artist_id = 'ar1'");
+  assert.equal(a!.image_url, "https://a/640");
+});
+
+test("enrichment runner: one run at a time, holds through a long rate limit, then resumes", async () => {
+  const { EnrichmentRunner } = await import("../src/spotify/enrichment.js");
+  const db = await freshDb();
+  await importExport(db, [file("Streaming_History_Audio_1.json", [row({ ts: "2024-01-01T00:00:00Z", spotify_track_uri: "spotify:track:a" })])]);
+  let limited = true;
+  const { client } = await clientWith((url) => {
+    if (limited) return { status: 429, headers: { "Retry-After": "600" }, body: { error: { status: 429, message: "Too many" } } };
+    const id = url.pathname.split("/").pop()!;
+    if (url.pathname.startsWith("/v1/tracks/")) return { status: 200, body: apiTrack(id, `Name ${id}`, A1) };
+    return { status: 200, body: { id, name: "Artist One", images: [] } };
+  });
+  let now = 0;
+  const timers: { f: () => void; at: number }[] = [];
+  let batches = 0;
+  const r = new EnrichmentRunner(() => new EnrichmentQueue(db, client, { sleep: async () => {} }), {
+    now: () => now,
+    setTimeout: (f, ms) => timers.push({ f, at: now + ms }),
+    clearTimeout: () => {},
+    onBatch: () => batches++,
+  });
+  const a = r.kick();
+  assert.equal(r.kick(), a, "a second kick joins the running one");
+  await a;
+  assert.equal(timers.length, 1);
+  assert.ok(timers[0]!.at >= 600_000);
+  await r.kick(); // still held: no request
+  const n = (await db.select<{ n: number }>("SELECT COUNT(*) AS n FROM tracks WHERE enriched_at IS NOT NULL"))[0]!.n;
+  assert.equal(n, 0);
+  limited = false;
+  now = timers[0]!.at;
+  timers[0]!.f();
+  await r.kick();
+  const m = (await db.select<{ m: number }>("SELECT COUNT(*) AS m FROM tracks WHERE enriched_at IS NOT NULL"))[0]!.m;
+  assert.equal(m, 1);
+  assert.ok(batches > 0);
+});

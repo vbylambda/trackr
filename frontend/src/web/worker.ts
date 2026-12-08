@@ -12,7 +12,9 @@ import { importExport, isAudioHistoryFile, type ExportFile } from "@core/importe
 import { uploadExportFiles } from "@core/cloud/sync";
 import { unzipSync, strFromU8 } from "fflate";
 import { listSyncGaps } from "@core/spotify/sync";
-import { CloudClient, CloudError } from "@core/cloud/client";
+import { CloudClient, CloudError, CloudTokenSource } from "@core/cloud/client";
+import { SpotifyClient } from "@core/spotify/client";
+import { EnrichmentQueue, EnrichmentRunner } from "@core/spotify/enrichment";
 import { pullFromCloud, cloudSyncState, type CloudPullResult } from "@core/cloud/sync";
 import { loadCredentials, saveCredentials, clearCredentials, type Credentials } from "./credentials";
 import { EngineStats, makeEditsApi } from "../data/engine-source";
@@ -29,6 +31,25 @@ let lastRev = -1;
 let cloud: CloudClient | null = null;
 let creds: Credentials | null = null;
 let pulling: Promise<CloudPullResult> | null = null;
+let enrichment: EnrichmentRunner | null = null;
+
+/**
+ * Artist photos and artwork for tracks that arrived without it (exports),
+ * one Spotify call per item with a token from the sync server. Kicked after
+ * each pull. (Planned to move to the server so devices don't each do it.)
+ */
+function setCloud(c: CloudClient | null) {
+  cloud = c;
+  enrichment?.stop();
+  enrichment = null;
+  if (!c || !db) return;
+  const spotify = new SpotifyClient(new CloudTokenSource(c));
+  const d = db;
+  enrichment = new EnrichmentRunner(() => new EnrichmentQueue(d, spotify), {
+    onBatch: () => void announceIfChanged(),
+    onError: (e) => console.warn(e),
+  });
+}
 
 function normaliseUrl(url: string): string {
   const u = new URL(url.trim());
@@ -82,7 +103,7 @@ const api = {
     edits = makeEditsApi(db, () => need(stats).settings.timeZone, () => void announceIfChanged());
     lastRev = await dataRevision(db);
     creds = (await loadCredentials().catch(() => undefined)) ?? null;
-    cloud = creds ? new CloudClient({ url: creds.url, apiToken: creds.token }) : null;
+    setCloud(creds ? new CloudClient({ url: creds.url, apiToken: creds.token }) : null);
     return { schemaVersion, sqlite: sqlite3.version.libVersion, connected: !!cloud };
   },
 
@@ -110,6 +131,7 @@ const api = {
       onProgress: (p) => emit("import-progress", p),
     });
     await announceIfChanged();
+    void enrichment?.kick();
     // Share with other devices through the server (IP addresses are stripped first).
     let uploaded: Awaited<ReturnType<typeof uploadExportFiles>> | null = null;
     if (cloud) {
@@ -173,7 +195,7 @@ const api = {
     const status = await c.status(); // throws on a wrong token or address
     creds = { url: base, token: token.trim(), deviceId };
     await saveCredentials(creds);
-    cloud = c;
+    setCloud(c);
     return status;
   },
 
@@ -188,7 +210,7 @@ const api = {
   async disconnect() {
     if (cloud && creds?.deviceId) await cloud.revokeDevice(creds.deviceId).catch(() => undefined);
     await clearCredentials();
-    cloud = null;
+    setCloud(null);
     creds = null;
   },
 
@@ -217,6 +239,7 @@ const api = {
     });
     const r = await pulling;
     await announceIfChanged();
+    void enrichment?.kick();
     return r;
   },
 
