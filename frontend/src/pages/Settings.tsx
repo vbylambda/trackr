@@ -190,7 +190,7 @@ export function SettingsPage() {
     },
     {
       id: "cloud", title: "Sync server", icon: "link",
-      note: "Your own always-on server records plays every 15 minutes even when this PC is off, and keeps every device in step: plays, stream edits and settings. Text size, density, background and the sidebar stay per device.",
+      note: "Your own always-on server records plays every 15 minutes even when your devices are off, and keeps every device in step: plays, stream edits and settings. Text size, density, background and the sidebar stay per device.",
       rows: [
         { label: "Server", keys: "cloud sync worker cloudflare devices always on", full: true, render: () => <CloudPanel /> },
       ],
@@ -198,8 +198,8 @@ export function SettingsPage() {
     {
       id: "spotify", title: "Spotify", icon: "link",
       rows: [
-        { label: "Connection", render: () => source.spotify ? <button className="btn" onClick={() => source.spotify!.connect()}>Connect</button> : <span className="muted small">Desktop app only</span> },
-        { label: "Sync every", keys: "poll interval", desc: "Only used when no sync server is connected.", render: slider("pollMinutes", 5, 60, 5, " min") },
+        { label: "Connection", render: () => source.spotify ? <button className="btn" onClick={() => source.spotify!.connect()}>Connect</button> : <span className="muted small">{source.kind === "web" ? "Connect to your sync server first" : "Desktop app only"}</span> },
+        ...(source.kind === "web" ? [] : [{ label: "Sync every", keys: "poll interval", desc: "Only used when no sync server is connected.", render: slider("pollMinutes", 5, 60, 5, " min") }]),
         { label: "Now playing refresh", desc: "How often to ask Spotify while the window is visible. It slows to 60 s when hidden.", adv: true, render: slider("nowPlayingSec", 3, 30, 1, " s") },
       ],
     },

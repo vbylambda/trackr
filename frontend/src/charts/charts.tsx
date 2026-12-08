@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useSize, useTweenArray } from "../lib/hooks";
+import { useSize, useTweenArray, useMedia } from "../lib/hooks";
 import { useFmt } from "../lib/format";
 import { useSettings } from "../state/settings";
 import { rampColor } from "../lib/color";
@@ -408,6 +408,46 @@ export function HourHeatmap({ data, by, weekStart }: { data: { weekday: number; 
   const max = Math.max(1e-9, ...data.map((d) => val(d, by)));
   const days = weekStart === 1 ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6];
   const get = (w: number, h: number) => data[w * 24 + h];
+  // Phones: days across, hours down, so each cell is big enough to tap.
+  const tall = useMedia("(max-width: 699px)");
+  const cell = (w: number, h: number) => {
+    const d = get(w, h);
+    const on = sel && sel.weekday === w && sel.hour === h;
+    return (
+      <button key={`${w}-${h}`} className={`hh-c ${on ? "on" : ""}`} style={{ background: rampColor(accent.ramp, d ? val(d, by) / max : 0) }}
+        onPointerEnter={() => d && setSel(d)} onFocus={() => d && setSel(d)} onClick={() => d && setSel(d)}
+        aria-label={`${DOW[w]} ${fmt.hour(h)}: ${fmt.num(d?.plays ?? 0)} streams`} />
+    );
+  };
+  const readout = (
+    <div className="readout">
+      {sel ? (
+        <>
+          <span>{DOW[sel.weekday]} {fmt.hour(sel.hour)}</span>
+          <span><b>{fmt.num(sel.plays)}</b> streams</span>
+          <span><b>{fmt.num(sel.ms / 60_000)}</b> min</span>
+        </>
+      ) : <span className="muted">Hover or tap a cell</span>}
+      <Legend />
+    </div>
+  );
+  if (tall) {
+    return (
+      <div className="hh">
+        <div className="hh-grid tall" role="grid" aria-label="Listening by weekday and hour">
+          <span />
+          {days.map((w) => <span key={w} className="hh-x">{DOW[w]}</span>)}
+          {Array.from({ length: 24 }, (_, h) => (
+            <div className="hh-row" key={h} role="row">
+              <span className="hh-y">{fmt.hour(h).replace(":00", "")}</span>
+              {days.map((w) => cell(w, h))}
+            </div>
+          ))}
+        </div>
+        {readout}
+      </div>
+    );
+  }
   return (
     <div className="hh">
       <div className="hh-grid" role="grid" aria-label="Listening by weekday and hour">
