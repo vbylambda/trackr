@@ -158,9 +158,12 @@ export function SettingsPage() {
       rows: [
         { label: "Source", desc: source.label, render: () => <span className={`pill ${source.kind === "demo" ? "warn" : ""}`}>{source.kind === "demo" ? "Demo" : "Your library"}</span> },
         {
-          label: "Import export folder", desc: "Your Spotify “Extended streaming history” folder. Re-importing is safe; duplicates are skipped.", keys: "import json",
-          render: () => source.importExport ? <button className="btn" onClick={() => source.importExport!()}>Choose folder…</button> : <span className="muted small">Desktop app only</span>,
+          label: source.kind === "web" ? "Import Spotify export" : "Import export folder",
+          desc: source.kind === "web" ? "The zip from Spotify's “Extended streaming history” email, or the JSON files in it. Re-importing is safe; duplicates are skipped." : "Your Spotify “Extended streaming history” folder. Re-importing is safe; duplicates are skipped.",
+          keys: "import json zip",
+          render: () => source.importExport ? <button className="btn" onClick={() => source.importExport!()}>{source.kind === "web" ? "Choose file…" : "Choose folder…"}</button> : <span className="muted small">Desktop app only</span>,
         },
+        ...(source.device ? [{ label: "This device", keys: "storage diagnostics download erase reset browser", full: true, render: () => <DevicePanel /> }] : []),
         {
           label: "Edit streams", desc: "Fix the track, time or length of a stream, or delete streams (for example when someone else used your account). Every change can be undone.", keys: "delete remove fix edit plays history",
           render: () => source.edits ? <a className="btn" href="#/streams">Open editor</a> : <span className="muted small">Not available</span>,
@@ -331,6 +334,32 @@ function CloudPanel() {
       </div>
       {msg && <span className="small">{msg}</span>}
       {source.cloud.createPairingCode && !c.error && <Devices />}
+    </div>
+  );
+}
+
+/** Settings → Data → This device (web app): storage, versions, download, erase. */
+function DevicePanel() {
+  const { source } = useData();
+  const info = useQuery(["device-info"], () => source.device!.info());
+  const [msg, setMsg] = useState<string | null>(null);
+  const i = info.data;
+  const mb = (n: number | null | undefined) => (n == null ? "–" : `${(n / 1e6).toFixed(1)} MB`);
+  return (
+    <div style={{ display: "grid", gap: 6 }}>
+      {i && (
+        <span className="small muted">
+          Library {mb(i.dbBytes)} · site storage {mb(i.usage)} of {mb(i.quota)} · {i.persisted ? "protected from automatic clearing" : "the browser may clear it if space runs low (the server keeps a copy)"} · schema v{i.schemaVersion} · SQLite {i.sqlite} · last sync {i.lastPullAt ? new Date(i.lastPullAt).toLocaleString() : "never"}
+        </span>
+      )}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button className="btn" onClick={() => source.device!.download().catch((e) => setMsg(String(e?.message ?? e)))}>Download database</button>
+        <button className="btn" onClick={async () => {
+          if (!confirm("Erase Trackr's data in this browser? Your sync server keeps everything; connect again to reload it.")) return;
+          await source.device!.erase().catch((e) => setMsg(String(e?.message ?? e)));
+        }}>Erase this device</button>
+      </div>
+      {msg && <span className="small">{msg}</span>}
     </div>
   );
 }

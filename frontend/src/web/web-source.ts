@@ -149,6 +149,22 @@ export async function createWebSource(opts: { file?: string; settings?: Partial<
     syncGaps: () => api.syncGaps(),
     enrichmentStatus: () => api.enrichmentStatus(),
     edits,
+    device: {
+      info: () => api.deviceInfo(),
+      async download() {
+        const bytes = await api.exportDatabase();
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/vnd.sqlite3" }));
+        a.download = `trackr-${new Date().toISOString().slice(0, 10)}.db`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      },
+      async erase() {
+        await api.disconnect().catch(() => {});
+        await api.destroy();
+        reload();
+      },
+    },
     async importExport() {
       const picked = await pickFiles();
       if (!picked.length) return null;

@@ -65,6 +65,11 @@ try {
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(`${BASE}/index.html#pair=${encodeURIComponent(code)}&server=${encodeURIComponent(BASE)}`);
   await page.waitForSelector("#code");
+  // A cold Vite start can reload the page once (dependency optimisation),
+  // after the hash was already read and cleared; fill the code in that case.
+  // Never let the test fall back to the default (real) server.
+  if ((await page.inputValue("#srv")) !== BASE) await page.fill("#srv", BASE);
+  if (!(await page.inputValue("#code"))) await page.fill("#code", code);
   await page.getByRole("button", { name: "Connect" }).click();
   // First sync, then the page reloads into the app.
   await page.waitForFunction(() => window.__trackr && document.querySelector(".app"), null, { timeout: 180_000 });

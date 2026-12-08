@@ -1,11 +1,12 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { serviceWorker } from "./sw-plugin";
 import { fileURLToPath } from "node:url";
 
 // The backend lives in ../core and is imported by relative path (never through
 // core/src/index.ts, which pulls in Tauri-only modules).
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), serviceWorker()],
   base: "./",
   resolve: {
     alias: { "@core": fileURLToPath(new URL("../core/src", import.meta.url)) },

@@ -205,6 +205,13 @@ export interface DataSource {
   edits?: EditsApi;
   /** Demo only: append a play now, to show live updates. */
   simulatePlay?(): Promise<void>;
+  /** Web app only: this browser's copy of the library. */
+  device?: {
+    info(): Promise<{ dbBytes: number; usage: number | null; quota: number | null; persisted: boolean | null; schemaVersion: number; sqlite: string; lastPullAt: number | null }>;
+    download(): Promise<void>;
+    /** Deletes this browser's copy (the server keeps everything) and forgets the server. */
+    erase(): Promise<void>;
+  };
 }
 
 export interface PairedDevice {

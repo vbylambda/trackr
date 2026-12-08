@@ -14,6 +14,13 @@ function deviceName(): string {
   return "Browser";
 }
 
+/** True in Safari on iPhone/iPad when Trackr is not yet on the Home Screen. */
+export function needsInstall(): boolean {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = (navigator as unknown as { standalone?: boolean }).standalone === true || matchMedia("(display-mode: standalone)").matches;
+  return ios && !standalone;
+}
+
 /**
  * First screen of the web app when it isn't connected to a sync server.
  * Pairing (a code made on the desktop app) is the recommended way; pasting
@@ -44,6 +51,12 @@ export function Connect({ handle, onDone, initialCode, initialServer }: { handle
     <div className="page onboarding">
       <form className="onb card glass" onSubmit={(e) => { e.preventDefault(); void run(() => (mode === "pair" ? handle.worker.pair(server, code, deviceName()) : handle.worker.connect(server, token))); }}>
         <h1>Connect Trackr</h1>
+        {needsInstall() && (
+          <div className="card" style={{ padding: 12, display: "grid", gap: 6, width: "100%" }}>
+            <strong>Add Trackr to your Home Screen first</strong>
+            <span className="small muted">On iPhone, the Home Screen app keeps its own storage, separate from Safari. Set it up there so your history isn't loaded twice: tap the Share button, then “Add to Home Screen”, then open Trackr from its new icon.</span>
+          </div>
+        )}
         <p className="muted">Trackr on this device gets your listening history from your sync server, and keeps it in this browser so it works offline.</p>
         <label className="small muted" htmlFor="srv">Sync server</label>
         <input id="srv" className="input" style={{ width: "100%" }} value={server} onChange={(e) => setServer(e.target.value)} inputMode="url" autoComplete="url" spellCheck={false} />

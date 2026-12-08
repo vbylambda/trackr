@@ -71,10 +71,47 @@ function Root({ handle, connected }: { handle: WebSourceHandle; connected: boole
   return <App source={handle.source} persistence={localPersistence} />;
 }
 
+/** Offline support and updates. A new version waits until the user taps "Reload". */
+function registerServiceWorker() {
+  if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+  const offer = (w: ServiceWorker) => {
+    if (document.querySelector(".update-ready")) return;
+    const bar = document.createElement("div");
+    bar.className = "update-ready card glass";
+    bar.setAttribute("role", "status");
+    bar.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));z-index:60;display:flex;gap:12px;align-items:center;padding:10px 14px;color:#fff";
+    bar.innerHTML = `<span>A new version of Trackr is ready.</span>`;
+    const btn = document.createElement("button");
+    btn.className = "btn primary sm";
+    btn.textContent = "Reload";
+    btn.onclick = () => w.postMessage("skip-waiting");
+    bar.appendChild(btn);
+    document.body.appendChild(bar);
+  };
+  navigator.serviceWorker.register("./sw.js").then((reg) => {
+    if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+    reg.addEventListener("updatefound", () => {
+      const w = reg.installing;
+      w?.addEventListener("statechange", () => {
+        if (w.state === "installed" && navigator.serviceWorker.controller) offer(w);
+      });
+    });
+    // Check for a new version whenever the app comes back on screen.
+    document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && void reg.update().catch(() => {}));
+  }, () => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!reloaded) {
+      reloaded = true;
+      location.reload();
+    }
+  });
+}
+
 (async () => {
+  registerServiceWorker();
   // Ask the browser not to clear this site's storage under pressure.
   void navigator.storage?.persist?.().catch(() => false);
-  // Keep the screen on during long imports where the browser allows it.
   const saved = localPersistence.load();
   const handle = await createWebSource({
     settings: {

@@ -237,6 +237,23 @@ const api = {
     return need(db).select(sql, params);
   },
 
+  /** The database file's bytes, for "Download database". Contains no token. */
+  async exportDatabase(file = "/trackr.db") {
+    return need(pool).exportFile(file);
+  },
+
+  async deviceInfo() {
+    const s = await api.storageInfo();
+    const sync = await cloudSyncState(need(db));
+    return {
+      ...s,
+      persisted: (await navigator.storage?.persisted?.().catch(() => null)) ?? null,
+      schemaVersion: Number((await need(db).select<{ user_version: number }>("PRAGMA user_version"))[0]?.user_version ?? 0),
+      sqlite: String(need(db).db.selectValue("SELECT sqlite_version()")),
+      lastPullAt: sync.lastPullAt,
+    };
+  },
+
   /** Closes and deletes a database file (tests, and "Reset this device"). */
   async destroy(file = "/trackr.db") {
     await db?.close();
