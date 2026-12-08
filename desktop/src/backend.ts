@@ -24,6 +24,8 @@ import {
   PollScheduler,
   NowPlayingPoller,
   EnrichmentQueue,
+  EnrichmentRunner,
+  dataRevision,
   importExport,
   CloudClient,
   CloudTokenSource,
@@ -60,6 +62,13 @@ export interface Backend {
   spotify: SpotifyClient;
   nowPlaying: NowPlayingPoller;
   sync: PollScheduler;
+  /** Background artist/album artwork lookups (kicked at start-up and after each sync). */
+  enrichment: EnrichmentRunner;
+  /**
+   * Fires when the database's data revision moved after background work
+   * (a sync pull, a batch of artwork), so open screens re-query.
+   */
+  changes: { subscribe(cb: () => void): () => void };
   schemaVersion: number;
   /** Result of the quick check run at start-up. If not ok, offer restoreBackup(). */
   integrity: IntegrityReport;
@@ -101,9 +110,40 @@ async function boot(): Promise<Backend> {
   const tokens: AccessTokenSource = cloud ? new CloudTokenSource(cloud) : new TokenManager(auth, secrets);
   const spotify = new SpotifyClient(tokens);
 
+  // Background work changes the database without the UI asking; tell the UI
+  // when the data revision moved (a no-op sync doesn't bump it).
+  const changeListeners = new Set<() => void>();
+  let seenRev = await dataRevision(db);
+  const announceIfChanged = async () => {
+    const rev = await dataRevision(db).catch(() => seenRev);
+    if (rev === seenRev) return;
+    seenRev = rev;
+    changeListeners.forEach((l) => l());
+  };
+  const changes = {
+    subscribe(cb: () => void) {
+      changeListeners.add(cb);
+      return () => void changeListeners.delete(cb);
+    },
+  };
+
+  const enrichment = new EnrichmentRunner(
+    () => new EnrichmentQueue(db, spotify, { minIntervalMs: settings.get().spotify.enrichmentIntervalMs }),
+    {
+      enabled: () => settings.get().spotify.enrichmentEnabled,
+      onBatch: () => void announceIfChanged(),
+      onError: console.error,
+    },
+  );
+  // After each sync: show what it brought in, then look up artwork for anything new.
+  const afterSync = async () => {
+    await announceIfChanged();
+    void enrichment.kick();
+  };
+
   const sync = cloud
-    ? new PollScheduler(() => pullCloud(db, cloud, settings, () => nowPlaying.idleSince()), s.cloud.pullMinutes * 60_000, console.error)
-    : new PollScheduler(() => syncRecentlyPlayed(db, spotify, { timeZone: settings.get().time.timeZone }), s.spotify.pollMinutes * 60_000, console.error);
+    ? new PollScheduler(() => pullCloud(db, cloud, settings, () => nowPlaying.idleSince()).finally(afterSync), s.cloud.pullMinutes * 60_000, console.error)
+    : new PollScheduler(() => syncRecentlyPlayed(db, spotify, { timeZone: settings.get().time.timeZone }).finally(afterSync), s.spotify.pollMinutes * 60_000, console.error);
   let lastEarlySync = 0;
   const nowPlaying = new NowPlayingPoller(spotify, tokens, {
     visibleMs: s.spotify.nowPlayingSeconds * 1000,
@@ -124,11 +164,15 @@ async function boot(): Promise<Backend> {
     if (changed.includes("time") && (await kvGet(db, "settings.timezone_applied")) !== next.time.timeZone) {
       await recomputeLocalTimes(db, next.time.timeZone);
     }
+    if (changed.includes("spotify")) {
+      if (next.spotify.enrichmentEnabled) void enrichment.kick();
+      else enrichment.stop();
+    }
   });
 
   // Cloud pulls don't need a Spotify sign-in on this PC.
   if (cloud || (await tokens.isSignedIn())) sync.start();
-  return { db, stats, settings, mode, cloud, tokens, spotify, nowPlaying, sync, schemaVersion, integrity };
+  return { db, stats, settings, mode, cloud, tokens, spotify, nowPlaying, sync, enrichment, changes, schemaVersion, integrity };
 }
 
 /** When this app last asked the server for an early Spotify poll. */
@@ -194,10 +238,11 @@ export async function pickAndImportExport(opts: ImportOptions = {}) {
     }
   };
   await walk(dir);
-  const { db, settings, cloud } = await backend();
+  const { db, settings, cloud, enrichment } = await backend();
   const [{ n }] = await db.select<{ n: number }>("SELECT COUNT(*) AS n FROM plays");
   if (n > 0) await db.backup("pre-import");
   const result = await importExport(db, files, { timeZone: settings.get().time.timeZone, ...opts });
+  void enrichment.kick(); // artwork for the newly imported tracks
   // Share the export with every other device through the sync server. A
   // failed upload doesn't undo the local import; importing again retries it.
   let cloudUpload: { uploaded: number; alreadyOnServer: number } | { error: string } | null = null;
@@ -232,6 +277,7 @@ export async function restoreBackup(path: string): Promise<Backend> {
   if (current) {
     current.sync.stop();
     current.nowPlaying.stop();
+    current.enrichment.stop();
     await current.db.backup("pre-restore").catch(() => {});
     await current.db.restore(path);
   } else {
@@ -257,7 +303,7 @@ export async function spotifySignIn() {
   const tokens = b.tokens;
   const listener = await TauriOAuthListener.start({ start, cancel, onUrl }, REDIRECT_PORT);
   const set = await signIn(auth, { openUrl, listener, tokens });
-  b.sync.start();
+  b.sync.start(); // its first run kicks enrichment
   b.nowPlaying.refreshNow();
   return set;
 }
@@ -308,9 +354,11 @@ async function reloadSoon(): Promise<void> {
   const cur = await backend().catch(() => null);
   cur?.sync.stop();
   cur?.nowPlaying.stop();
+  cur?.enrichment.stop();
   setTimeout(() => location.reload(), 400);
 }
 
+/** Diagnostics: one manual run (the background runner normally does this). */
 export async function enrich(maxRequests = 100) {
   const { db, spotify, settings } = await backend();
   return new EnrichmentQueue(db, spotify, { minIntervalMs: settings.get().spotify.enrichmentIntervalMs }).run(maxRequests);

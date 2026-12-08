@@ -35,6 +35,8 @@ interface BackendLike {
   settings: SettingsStore;
   tokens: { isSignedIn(): Promise<boolean> };
   nowPlaying: { subscribe(cb: (n: NowPlaying) => void): () => void };
+  /** Fires when background work (sync, artwork lookups) changed the data. */
+  changes?: { subscribe(cb: () => void): () => void };
   /** The non-overlapping sync scheduler (pull from the server, or poll Spotify). */
   sync?: { runNow(): Promise<unknown> };
   /** The sync-server client in cloud mode (main API token). */
@@ -61,6 +63,8 @@ export function createTauriSource(b: BackendLike, fns: Helpers): DataSource {
   b.settings.subscribe((_s, changed) => {
     if (changed.includes("counting") || changed.includes("time")) emit();
   });
+  // New plays from a background sync, and artwork as it arrives.
+  b.changes?.subscribe(emit);
   return {
     kind: "tauri",
     label: b.mode === "cloud" ? "Your library (stats.db on this PC, synced from your server)" : "Your library (stats.db on this PC)",
