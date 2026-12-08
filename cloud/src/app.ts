@@ -17,7 +17,7 @@
 import { AuthError, buildAuthorizeUrl, exchangeCode, refreshTokens, DEFAULT_SCOPES } from "../../core/src/spotify/auth.js";
 import { SpotifyClient, type AccessTokenSource, type PlayHistory, type Track } from "../../core/src/spotify/client.js";
 import { keyForApiTrack } from "../../core/src/spotify/sync.js";
-import { open, randomToken, seal, secretEquals, signLink, verifyLink } from "./crypto.js";
+import { open, randomToken, seal, secretEquals, sha256Hex, signLink, verifyLink } from "./crypto.js";
 import { authFailedMail, expiryMail, mailConfigured, maskEmail, sendMail, stalledMail, testMail, type Mail, type MailConfig } from "./reminders.js";
 import type { D1Database, D1PreparedStatement } from "./d1.js";
 
@@ -37,6 +37,13 @@ export interface Env {
   REMINDER_EMAIL?: string;
   /** Optional sender, default "Trackr <onboarding@resend.dev>". */
   REMINDER_FROM?: string;
+  /**
+   * Optional comma-separated list of web origins allowed to call the API from
+   * a browser (CORS), e.g. "https://you.github.io,http://tauri.localhost".
+   * Unset means any origin, as before. Requests without an Origin header
+   * (scripts, curl) are unaffected either way.
+   */
+  ALLOWED_ORIGINS?: string;
 }
 
 /** Test seams. Production uses the globals. */
@@ -610,7 +617,88 @@ function errorResponse(e: unknown): Response {
   return err(500, "internal", (e as Error).message ?? String(e));
 }
 
+/** Applies the CORS allowlist to a response (see Env.ALLOWED_ORIGINS). */
+export function applyCors(req: Request, env: Env, res: Response): Response {
+  const list = (env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!list.length) return res;
+  const origin = req.headers.get("Origin");
+  const h = new Headers(res.headers);
+  if (origin && list.includes(origin)) h.set("Access-Control-Allow-Origin", origin);
+  else h.delete("Access-Control-Allow-Origin");
+  h.append("Vary", "Origin");
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
+
 export async function handleRequest(req: Request, env: Env, deps: Deps = {}): Promise<Response> {
+  return applyCors(req, env, await route(req, env, deps));
+}
+
+/** The authenticated caller: the shared API token, or one paired device. */
+type Caller = { kind: "master" } | { kind: "device"; id: string };
+
+const PAIRING_TTL_MS = 10 * 60_000;
+const DEVICE_SEEN_RESOLUTION_MS = 60 * 60_000;
+
+async function authenticate(c: Ctx, given: string): Promise<Caller | null> {
+  if (!given) return null;
+  if (await secretEquals(given, c.env.API_TOKEN)) return { kind: "master" };
+  if (!given.startsWith("dev_")) return null;
+  try {
+    const hash = await sha256Hex(given);
+    const d = await c.db.prepare("SELECT id FROM devices WHERE token_hash = ? AND revoked_at IS NULL").bind(hash).first<{ id: string }>();
+    if (!d) return null;
+    // At most one write per device per hour (D1 free plan: 100k rows written a day).
+    await c.db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ? AND last_seen_at < ?").bind(c.now(), d.id, c.now() - DEVICE_SEEN_RESOLUTION_MS).run();
+    return { kind: "device", id: d.id };
+  } catch {
+    return null; // devices table not migrated yet
+  }
+}
+
+async function devicesMigrated(c: Ctx): Promise<boolean> {
+  return !!(await c.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'devices'").first());
+}
+
+async function createPairingCode(c: Ctx, by: Caller): Promise<Response> {
+  if (!(await devicesMigrated(c))) return err(404, "not_migrated", "The server's database needs migration 0004 (npm run db:migrate).");
+  const code = randomToken(18);
+  await c.db.batch([
+    c.db.prepare("DELETE FROM pairing_codes WHERE expires_at < ?").bind(c.now()),
+    c.db.prepare("INSERT INTO pairing_codes(code_hash, expires_at, created_by) VALUES (?, ?, ?)").bind(await sha256Hex(code), c.now() + PAIRING_TTL_MS, by.kind === "master" ? "master" : by.id),
+  ]);
+  return json({ code, expires_at: c.now() + PAIRING_TTL_MS });
+}
+
+async function claimPairingCode(c: Ctx, req: Request): Promise<Response> {
+  if (!(await devicesMigrated(c))) return err(404, "not_migrated", "The server's database needs migration 0004 (npm run db:migrate).");
+  const body = (await req.json().catch(() => null)) as { code?: unknown; name?: unknown } | null;
+  const code = typeof body?.code === "string" ? body.code.trim() : "";
+  const name = typeof body?.name === "string" && body.name.trim() ? body.name.trim().slice(0, 60) : "Device";
+  if (!code) return err(400, "bad_request", "Missing pairing code.");
+  const hash = await sha256Hex(code);
+  // Single use: delete first; only the request that deleted the row gets a token.
+  const del = await c.db.prepare("DELETE FROM pairing_codes WHERE code_hash = ? AND expires_at >= ?").bind(hash, c.now()).run();
+  if (!del.meta?.changes) return err(401, "invalid_code", "This pairing code is wrong, already used, or older than 10 minutes. Make a new one.");
+  const token = `dev_${randomToken(32)}`;
+  const id = randomToken(9);
+  await c.db.prepare("INSERT INTO devices(id, name, token_hash, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)").bind(id, name, await sha256Hex(token), c.now(), c.now()).run();
+  return json({ token, device_id: id, name });
+}
+
+async function listDevices(c: Ctx, me: Caller): Promise<Response> {
+  if (!(await devicesMigrated(c))) return json({ devices: [], migrated: false });
+  const r = await c.db.prepare("SELECT id, name, created_at, last_seen_at, revoked_at FROM devices ORDER BY created_at DESC").all();
+  return json({ devices: r.results, migrated: true, me: me.kind === "device" ? me.id : "master" });
+}
+
+async function revokeDevice(c: Ctx, me: Caller, id: string): Promise<Response> {
+  // A device may revoke itself (sign out); revoking others needs the main API token.
+  if (me.kind === "device" && me.id !== id) return err(403, "forbidden", "Only the main API token can revoke other devices.");
+  const r = await c.db.prepare("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(c.now(), id).run();
+  return json({ revoked: !!r.meta?.changes });
+}
+
+async function route(req: Request, env: Env, deps: Deps): Promise<Response> {
   const c = new Ctx(env, deps);
   const u = new URL(req.url);
   const path = u.pathname.replace(/\/+$/, "") || "/";
@@ -625,10 +713,17 @@ export async function handleRequest(req: Request, env: Env, deps: Deps = {}): Pr
     if (!path.startsWith("/v1/")) return err(404, "not_found", "Not found.");
 
     if (!env.API_TOKEN || !env.TOKEN_KEY) return err(500, "not_configured", "Set the API_TOKEN and TOKEN_KEY secrets with `wrangler secret put`.");
+    // Pairing: a one-time code (made on a paired device) buys a device token. No bearer.
+    if (path === "/v1/pair" && req.method === "POST") return await claimPairingCode(c, req);
     const given = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
-    if (!(await secretEquals(given, env.API_TOKEN))) return err(401, "unauthorized", "Missing or wrong API token.");
+    const me = await authenticate(c, given);
+    if (!me) return err(401, "unauthorized", "Missing, wrong or revoked token.");
 
     const m = req.method;
+    if (path === "/v1/devices/pairing" && m === "POST") return await createPairingCode(c, me);
+    if (path === "/v1/devices" && m === "GET") return await listDevices(c, me);
+    const dev = path.match(/^\/v1\/devices\/([A-Za-z0-9_-]+)$/);
+    if (dev && m === "DELETE") return await revokeDevice(c, me, dev[1]!);
     if (path === "/v1/status" && m === "GET") return json(await status(c, req));
     if (path === "/v1/changes" && m === "GET") return await changes(c, req);
     if (path === "/v1/poll" && m === "POST") return json(await pollSpotify(c, "manual"));

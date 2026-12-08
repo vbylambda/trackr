@@ -40,3 +40,18 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps ${{ matrix.browser }}
       - run: npm run test:browser -w frontend -- --browser ${{ matrix.browser }} --days 300
+  e2e:
+    # Web app against a LOCAL sync server (wrangler dev, test secrets):
+    # pairing, first sync of an uploaded export, reload, revoke.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - working-directory: cloud
+        run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -w frontend

@@ -37,6 +37,12 @@ interface BackendLike {
   nowPlaying: { subscribe(cb: (n: NowPlaying) => void): () => void };
   /** The non-overlapping sync scheduler (pull from the server, or poll Spotify). */
   sync?: { runNow(): Promise<unknown> };
+  /** The sync-server client in cloud mode (main API token). */
+  cloud?: {
+    createPairingCode(): Promise<{ code: string; expires_at: number }>;
+    listDevices(): Promise<{ devices: { id: string; name: string; created_at: number; last_seen_at: number; revoked_at: number | null }[]; migrated: boolean; me?: string }>;
+    revokeDevice(id: string): Promise<unknown>;
+  } | null;
 }
 interface Helpers {
   pickAndImportExport(): Promise<{ inserted: number; duplicates: number } | null>;
@@ -141,6 +147,9 @@ export function createTauriSource(b: BackendLike, fns: Helpers): DataSource {
           async connectSpotify() {
             await fns.spotifySignIn();
           },
+          ...(b.cloud
+            ? { createPairingCode: () => b.cloud!.createPairingCode(), devices: () => b.cloud!.listDevices(), revokeDevice: (id: string) => b.cloud!.revokeDevice(id) }
+            : {}),
         }
       : undefined,
   };

@@ -12,6 +12,9 @@ crons = ["*/15 * * * *"]
 [vars]
 # Your Spotify app's Client ID (not secret). Paste it here before deploying.
 SPOTIFY_CLIENT_ID = "f664116bffb64de6be166307eef10894"
+# Websites allowed to call this server from a browser: the web app on GitHub
+# Pages and the desktop app (Tauri on Windows uses http://tauri.localhost).
+ALLOWED_ORIGINS = "https://vbylambda.github.io,http://tauri.localhost,tauri://localhost"
 
 [[d1_databases]]
 binding = "DB"
@@ -42,6 +45,7 @@ triggers = { crons = [] }
 
 [env.staging.vars]
 SPOTIFY_CLIENT_ID = "f664116bffb64de6be166307eef10894"
+ALLOWED_ORIGINS = "https://vbylambda.github.io,http://tauri.localhost,tauri://localhost,http://localhost:5173"
 
 [[env.staging.d1_databases]]
 binding = "DB"

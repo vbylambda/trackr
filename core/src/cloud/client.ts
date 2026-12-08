@@ -158,6 +158,27 @@ export class CloudClient {
   deleteExport(sha256: string): Promise<unknown> {
     return this.json("DELETE", `/v1/exports/${sha256}`);
   }
+
+  /** Makes a one-time pairing code (10 minutes) another device can trade for its own token. */
+  createPairingCode(): Promise<{ code: string; expires_at: number }> {
+    return this.json("POST", "/v1/devices/pairing");
+  }
+
+  listDevices(): Promise<{ devices: { id: string; name: string; created_at: number; last_seen_at: number; revoked_at: number | null }[]; migrated: boolean; me?: string }> {
+    return this.json("GET", "/v1/devices");
+  }
+
+  revokeDevice(id: string): Promise<{ revoked: boolean }> {
+    return this.json("DELETE", `/v1/devices/${encodeURIComponent(id)}`);
+  }
+
+  /** Trades a pairing code for a token for this device. No existing token needed. */
+  static async pair(url: string, code: string, name: string, fetchImpl: typeof fetch = fetch): Promise<{ token: string; device_id: string }> {
+    const res = await fetchImpl(`${url.replace(/\/+$/, "")}/v1/pair`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, name }) });
+    const body = (await res.json().catch(() => ({}))) as { token?: string; device_id?: string; error?: { code?: string; message?: string } };
+    if (!res.ok || !body.token) throw new CloudError(body.error?.message ?? `Sync server returned ${res.status}`, res.status, body.error?.code);
+    return { token: body.token, device_id: body.device_id! };
+  }
 }
 
 /**

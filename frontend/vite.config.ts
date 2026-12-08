@@ -14,5 +14,10 @@ export default defineConfig({
   // SQLite's wasm build loads its own .wasm file; pre-bundling breaks that.
   optimizeDeps: { exclude: ["@sqlite.org/sqlite-wasm"] },
   worker: { format: "es" },
-  build: { target: "es2022", chunkSizeWarningLimit: 1500 },
+  build: {
+    target: "es2022",
+    chunkSizeWarningLimit: 1500,
+    // index.html is the web app; demo.html is the synthetic-data demo.
+    rollupOptions: { input: { index: "index.html", demo: "demo.html" } },
+  },
 });

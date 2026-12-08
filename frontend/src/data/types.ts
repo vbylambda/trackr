@@ -196,12 +196,27 @@ export interface DataSource {
     disconnect(): Promise<void>;
     /** Opens Spotify's sign-in page; Spotify redirects back to the server, not to this app. */
     connectSpotify(): Promise<void>;
+    /** A one-time code (10 minutes) another device trades for its own token. */
+    createPairingCode?(): Promise<{ code: string; expires_at: number }>;
+    devices?(): Promise<{ devices: PairedDevice[]; migrated: boolean; me?: string }>;
+    revokeDevice?(id: string): Promise<unknown>;
   };
   /** Edit and delete streams. */
   edits?: EditsApi;
   /** Demo only: append a play now, to show live updates. */
   simulatePlay?(): Promise<void>;
 }
+
+export interface PairedDevice {
+  id: string;
+  name: string;
+  created_at: number;
+  last_seen_at: number;
+  revoked_at: number | null;
+}
+
+/** Where the web app lives; pairing QR codes open it. */
+export const WEB_APP_URL = "https://vbylambda.github.io/trackr/";
 
 /** What Settings → Sync server shows. */
 export interface CloudInfo {

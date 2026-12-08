@@ -1,3 +1,5 @@
+import qrcode from "qrcode-generator";
+import { WEB_APP_URL } from "../data/types";
 import { useState, type ReactNode } from "react";
 import { Header } from "../components/Shell";
 import { Card, Segmented, Toggle } from "../components/ui";
@@ -276,7 +278,7 @@ function CloudPanel() {
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  if (!source.cloud) return <span className="muted small">Desktop app only</span>;
+  if (!source.cloud) return <span className="muted small">Not available in the demo</span>;
   const c = info.data;
   const when = (ms?: number | null) => (ms ? new Date(ms).toLocaleString() : "never");
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
@@ -325,9 +327,66 @@ function CloudPanel() {
         <button className="btn primary" disabled={busy} onClick={() => run(() => source.cloud!.connectSpotify(), "Finish signing in in your browser, then come back here.")}>
           {c.signedIn ? "Renew Spotify sign-in" : "Connect Spotify"}
         </button>
-        <button className="btn" disabled={busy} onClick={() => run(() => source.cloud!.disconnect(), "Disconnected. Restarting…")}>Disconnect this PC</button>
+        <button className="btn" disabled={busy} onClick={() => run(() => source.cloud!.disconnect(), "Disconnected. Restarting…")}>{source.kind === "web" ? "Disconnect this device" : "Disconnect this PC"}</button>
       </div>
       {msg && <span className="small">{msg}</span>}
+      {source.cloud.createPairingCode && !c.error && <Devices />}
+    </div>
+  );
+}
+
+/** Settings → Sync server: add a phone or browser by QR code, and remove devices. */
+function Devices() {
+  const { source } = useData();
+  const [nonce, setNonce] = useState(0);
+  const list = useQuery(["devices", nonce], async () => (source.cloud?.devices ? source.cloud.devices() : null));
+  const [pair, setPair] = useState<{ code: string; link: string; qr: string; expires: number } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const make = async () => {
+    setErr(null);
+    try {
+      const { code, expires_at } = await source.cloud!.createPairingCode!();
+      const info = await source.cloud!.info();
+      const link = `${WEB_APP_URL}#pair=${encodeURIComponent(code)}&server=${encodeURIComponent(info.url ?? "")}`;
+      const q = qrcode(0, "M");
+      q.addData(link);
+      q.make();
+      setPair({ code, link, qr: q.createDataURL(5, 4), expires: expires_at });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const d = list.data;
+  return (
+    <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+      <strong className="small">Devices</strong>
+      {d && !d.migrated && <span className="pill warn">Pairing needs the server update (run npm run db:migrate, then npm run deploy, in cloud).</span>}
+      {d?.devices.length ? (
+        <ul style={{ display: "grid", gap: 4 }}>
+          {d.devices.map((x) => (
+            <li key={x.id} className="small" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span>{x.name}{d.me === x.id ? " (this device)" : ""}</span>
+              <span className="muted">{x.revoked_at ? `removed ${new Date(x.revoked_at).toLocaleDateString()}` : `last seen ${new Date(x.last_seen_at).toLocaleDateString()}`}</span>
+              {!x.revoked_at && source.cloud?.revokeDevice && (
+                <button className="btn sm" onClick={async () => {
+                  if (!confirm(`Remove ${x.name}? It stops syncing at once and would need pairing again.`)) return;
+                  try { await source.cloud!.revokeDevice!(x.id); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+                  setNonce((n) => n + 1);
+                }}>Remove</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : d?.migrated ? <span className="small muted">No paired devices yet.</span> : null}
+      <div><button className="btn" onClick={make}>Add a device</button></div>
+      {pair && (
+        <div className="card" style={{ display: "grid", gap: 8, justifyItems: "start", padding: 14 }}>
+          <img src={pair.qr} alt="Pairing QR code" width={180} height={180} style={{ borderRadius: 8, imageRendering: "pixelated" }} />
+          <span className="small">Scan with the phone's camera, or open Trackr there and paste this code. It works once, until {new Date(pair.expires).toLocaleTimeString()}.</span>
+          <code className="small" style={{ userSelect: "all", wordBreak: "break-all" }}>{pair.code}</code>
+        </div>
+      )}
+      {err && <span className="small">{err}</span>}
     </div>
   );
 }

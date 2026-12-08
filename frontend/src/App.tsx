@@ -37,11 +37,12 @@ export default function App({ source, persistence }: { source: DataSource; persi
 function Shell() {
   const route = useRoute();
   const { settings } = useSettings();
-  const { source } = useData();
+  const { source, version } = useData();
   const [search, setSearch] = useState(false);
   const [hasData, setHasData] = useState<boolean | null>(null);
 
-  useEffect(() => { source.hasData().then(setHasData); }, [source]);
+  // Re-checked on every data change, so the first sync or import replaces the welcome screen by itself.
+  useEffect(() => { source.hasData().then(setHasData); }, [source, version]);
 
   // Stream-counting settings live in the engine.
   useEffect(() => {

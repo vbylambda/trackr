@@ -1,0 +1,109 @@
+// End-to-end test of the web app against a LOCAL sync server (wrangler dev,
+// local D1, test secrets). Never touches the real server or real data.
+//
+//   node test-browser/e2e.mjs [--executable /path/to/chrome]
+//
+// 1. Starts the Worker locally and the Vite dev server (proxying /v1 to it).
+// 2. Uploads a synthetic export to the local server from Node, as the
+//    desktop app would.
+// 3. Makes a pairing code, opens the web app with the QR-code link, pairs,
+//    and waits for the first sync to import the export.
+// 4. Checks totals match a direct import, reloads, checks the device stays
+//    connected, revokes it and checks the server refuses it.
+import { spawn } from "node:child_process";
+import { writeFileSync, rmSync, existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { chromium } from "playwright";
+
+const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
+const root = fileURLToPath(new URL("..", import.meta.url));
+const cloudDir = fileURLToPath(new URL("../../cloud", import.meta.url));
+const API_TOKEN = "e2e-master-token-" + Math.random().toString(36).slice(2);
+const WPORT = 8799, VPORT = 5198;
+
+if (existsSync(`${cloudDir}/.dev.vars`)) throw new Error("cloud/.dev.vars exists; refusing to overwrite it.");
+writeFileSync(`${cloudDir}/.dev.vars`, `API_TOKEN=${API_TOKEN}\nTOKEN_KEY=e2e-token-key\n`);
+const persist = `/tmp/trackr-e2e-${process.pid}`;
+const sh = (cmd, args) => new Promise((res, rej) => { const p = spawn(cmd, args, { cwd: cloudDir, stdio: "inherit" }); p.on("exit", (c) => (c ? rej(new Error(`${cmd} ${args.join(" ")} → ${c}`)) : res())); });
+let wrangler, server, browser, failed = false;
+try {
+  await sh("npx", ["wrangler", "d1", "migrations", "apply", "trackr-sync", "--local", "--persist-to", persist]);
+  wrangler = spawn("npx", ["wrangler", "dev", "--port", String(WPORT), "--persist-to", persist, "--var", "ALLOWED_ORIGINS:"], { cwd: cloudDir, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  for (let i = 0; ; i++) {
+    try { if ((await fetch(`http://127.0.0.1:${WPORT}/health`)).ok) break; } catch {}
+    if (i > 120) throw new Error("wrangler dev did not start");
+    await new Promise((r) => setTimeout(r, 500));
+  }
+
+  server = await createServer({ root, configFile: `${root}/vite.config.ts`, logLevel: "error",
+    server: { port: VPORT, strictPort: true, proxy: { "/v1": `http://127.0.0.1:${WPORT}` } } });
+  await server.listen();
+  const BASE = `http://localhost:${VPORT}`;
+
+  // Upload a synthetic export through the real client code, as the desktop app does.
+  const core = await server.ssrLoadModule("/../core/src/cloud/sync.ts");
+  const { CloudClient } = await server.ssrLoadModule("/../core/src/cloud/client.ts");
+  const synth = await server.ssrLoadModule("/src/data/synth.ts");
+  const rows = synth.generateHistory(synth.buildLibrary(), Date.UTC(2026, 10, 30), 200);
+  rows.forEach((r, i) => { if (i % 3 === 0) r.ip_addr = "203.0.113.7"; });
+  const files = [{ name: "Streaming_History_Audio_2026_0.json", text: JSON.stringify(rows) }];
+  const master = new CloudClient({ url: `http://127.0.0.1:${WPORT}`, apiToken: API_TOKEN });
+  const up = await core.uploadExportFiles(master, files);
+  console.log("uploaded", up);
+  const part = await master.getExportPart((await master.changes({ plays: 0, gaps: 0, exports: 0 }, 1)).exports[0].sha256, 0);
+  const text = new TextDecoder().decode(await core.gunzip(Uint8Array.from(atob(part), (c) => c.charCodeAt(0))));
+  const ipOnServer = text.includes("ip_addr");
+
+  const { code } = await master.createPairingCode();
+  const exe = arg("executable", process.env.CHROME_PATH);
+  browser = await chromium.launch(exe ? { executablePath: exe } : {});
+  const page = await browser.newPage();
+  const errors = [];
+  // 409s are now playing asking for a Spotify token: the local server is never signed in to Spotify.
+  page.on("console", (m) => m.type() === "error" && !/favicon|404|409 \(Conflict\)/.test(m.text()) && errors.push(m.text()));
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${BASE}/index.html#pair=${encodeURIComponent(code)}&server=${encodeURIComponent(BASE)}`);
+  await page.waitForSelector("#code");
+  await page.getByRole("button", { name: "Connect" }).click();
+  // First sync, then the page reloads into the app.
+  await page.waitForFunction(() => window.__trackr && document.querySelector(".app"), null, { timeout: 180_000 });
+  await page.waitForFunction(async () => (await window.__trackr.worker.hasData()) === true, null, { timeout: 180_000 });
+  const webTotals = await page.evaluate(() => window.__trackr.source.stats.totals({}));
+  const conn = await page.evaluate(() => window.__trackr.worker.connection());
+
+  // Reference: the same export imported directly (sql.js in Node is not needed; compare plays count of rows ≥ 30 s).
+  const expected = rows.filter((r) => r.ms_played >= 30_000 && (r.spotify_track_uri || r.master_metadata_track_name)).length;
+
+  await page.reload();
+  await page.waitForFunction(() => window.__trackr && document.querySelector(".app"), null, { timeout: 60_000 });
+  const stillConnected = await page.evaluate(() => window.__trackr.worker.connection());
+
+  const devices = await master.listDevices();
+  await master.revokeDevice(conn.deviceId);
+  const afterRevoke = await page.evaluate(async () => { try { await window.__trackr.worker.cloudStatus(); return "ok"; } catch (e) { return String(e.message); } });
+
+  const result = {
+    ipStrippedOnServer: !ipOnServer,
+    paired: !!conn?.paired,
+    webPlays: webTotals.plays,
+    expectedPlays: expected,
+    stillConnectedAfterReload: !!stillConnected,
+    deviceListed: devices.devices.some((d) => d.id === conn.deviceId),
+    refusedAfterRevoke: /revoked|wrong|Missing/i.test(afterRevoke),
+    pageErrors: errors,
+  };
+  console.log(JSON.stringify(result, null, 2));
+  failed = !(result.ipStrippedOnServer && result.paired && result.webPlays === expected && result.stillConnectedAfterReload && result.deviceListed && result.refusedAfterRevoke && errors.length === 0);
+} catch (e) {
+  console.error(e);
+  failed = true;
+} finally {
+  await browser?.close();
+  await server?.close();
+  if (wrangler) try { process.kill(-wrangler.pid, "SIGTERM"); } catch {}
+  rmSync(`${cloudDir}/.dev.vars`, { force: true });
+  rmSync(persist, { recursive: true, force: true });
+}
+console.log(failed ? "FAILED" : "PASSED");
+process.exit(failed ? 1 : 0);
