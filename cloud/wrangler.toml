@@ -14,7 +14,7 @@ crons = ["*/15 * * * *"]
 SPOTIFY_CLIENT_ID = "f664116bffb64de6be166307eef10894"
 # Websites allowed to call this server from a browser: the web app on GitHub
 # Pages and the desktop app (Tauri on Windows uses http://tauri.localhost).
-ALLOWED_ORIGINS = "https://vbylambda.github.io,http://tauri.localhost,tauri://localhost"
+ALLOWED_ORIGINS = "https://vbylambda.github.io,http://tauri.localhost,tauri://localhost,http://localhost:1420"
 
 [[d1_databases]]
 binding = "DB"
