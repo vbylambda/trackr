@@ -1,0 +1,18 @@
+node_modules/
+dist/
+target/
+.env.local
+*.db
+*.db-wal
+*.db-shm
+
+# Secrets and local-only files: never commit
+.env
+.env.*
+!.env.example
+.dev.vars
+*.pem
+*.key
+*Key*.txt
+*key*.txt
+*.db.bak

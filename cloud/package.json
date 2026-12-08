@@ -1,0 +1,32 @@
+{
+  "name": "stats-app-cloud",
+  "version": "0.1.0",
+  "description": "Always-on sync server (Cloudflare Worker + D1): polls Spotify and serves history to every device.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --no-warnings=ExperimentalWarning --import tsx --test --test-concurrency=1 test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "dev": "wrangler dev --test-scheduled",
+    "db:migrate:local": "wrangler d1 migrations apply trackr-sync --local",
+    "db:migrate": "wrangler d1 migrations apply trackr-sync --remote",
+    "deploy": "wrangler deploy",
+    "secrets": "node --import tsx scripts/make-secrets.ts",
+    "connect": "node --import tsx scripts/connect.ts",
+    "status": "node --import tsx scripts/status.ts",
+    "test-email": "node --import tsx scripts/test-email.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.40.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "allowScripts": {
+    "workerd@1.20261201.1": true,
+    "esbuild@0.28.2": true
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "stats-app-core",
+  "version": "0.1.0",
+  "description": "Backend for the Spotify stats app: schema, importer, stats engine, Spotify sync.",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "node --no-warnings=ExperimentalWarning --import tsx --test --test-concurrency=1 test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "bench": "node --no-warnings=ExperimentalWarning --import tsx test/bench.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@tauri-apps/plugin-sql": "^2.7.0",
+    "@tauri-apps/api": "^2.9.0"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  }
+}

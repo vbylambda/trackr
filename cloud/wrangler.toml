@@ -1,0 +1,28 @@
+# Always-on sync server for the stats app. See README.md for setup.
+name = "trackr-sync"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+# Poll Spotify every 15 minutes. Spotify only keeps your last 50 plays, so
+# this would only miss plays if you got through more than 50 tracks in
+# 15 minutes. Cron times are UTC; the interval is what matters here.
+[triggers]
+crons = ["*/15 * * * *"]
+
+[vars]
+# Your Spotify app's Client ID (not secret). Paste it here before deploying.
+SPOTIFY_CLIENT_ID = "f664116bffb64de6be166307eef10894"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "trackr-sync"
+# `npx wrangler d1 create trackr-sync` prints this id. Paste it here.
+database_id = "e5af028b-54f3-4639-a5ee-3f487d92c588"
+migrations_dir = "migrations"
+
+[observability]
+enabled = true
+
+# Secrets (never in this file):
+#   npx wrangler secret put API_TOKEN   # the password your devices use
+#   npx wrangler secret put TOKEN_KEY   # encrypts the Spotify tokens in D1

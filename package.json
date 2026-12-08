@@ -1,0 +1,15 @@
+{
+  "name": "stats-app",
+  "private": true,
+  "workspaces": [
+    "core",
+    "desktop",
+    "frontend"
+  ],
+  "scripts": {
+    "test": "npm test -w core",
+    "dev": "npm run tauri -w desktop -- dev",
+    "build": "npm run tauri -w desktop -- build",
+    "install-app": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-app.ps1"
+  }
+}

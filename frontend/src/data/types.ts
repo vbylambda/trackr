@@ -1,0 +1,221 @@
+import type {
+  Bucket,
+  DateRange,
+  Granularity,
+  RankBy,
+  Streaks,
+  StatsSettings,
+  TopAlbum,
+  TopArtist,
+  TopTrack,
+  Totals,
+} from "@core/stats/engine";
+import type { PlayRow } from "@core/stats/engine";
+import type { Insights, Entity, EntityKind } from "@core/stats/insights";
+import type { EditListItem, PlayPatch, UndoToken } from "@core/edits/edits";
+
+export type { PlayRow, Insights, Entity, EntityKind, EditListItem, PlayPatch, UndoToken };
+
+export interface ListPlaysOptions {
+  range?: DateRange;
+  q?: string;
+  trackKey?: string;
+  artistName?: string;
+  beforeTs?: number;
+  beforeId?: number;
+  limit?: number;
+}
+
+/** Manual stream editing (stats.db only; synced to other devices through the server when connected). */
+export interface EditsApi {
+  deletePlays(playIds: number[]): Promise<UndoToken & { deleted: number }>;
+  editPlay(playId: number, patch: PlayPatch): Promise<UndoToken | null>;
+  undo(token: UndoToken): Promise<void>;
+  list(): Promise<EditListItem[]>;
+  revert(uid: string): Promise<void>;
+  /** Shown when edits can't reach other devices yet (e.g. the server needs redeploying). */
+  syncNote?(): Promise<string | null>;
+  /** True when changes are sent to a sync server (cloud mode); drives the "not synced yet" hint. */
+  syncs?: boolean;
+}
+
+export type { Bucket, DateRange, Granularity, RankBy, Streaks, StatsSettings, TopAlbum, TopArtist, TopTrack, Totals };
+
+export type WeekStart = 0 | 1;
+
+export interface NowPlaying {
+  state: "playing" | "paused" | "idle" | "signed-out" | "offline";
+  trackKey: string | null;
+  name: string | null;
+  artistName: string | null;
+  albumName: string | null;
+  imageUrl: string | null;
+  progressMs: number | null;
+  durationMs: number | null;
+  /** Epoch ms when progressMs was read; the UI extrapolates from it while playing. */
+  fetchedAt: number;
+}
+
+export interface NowPlayingSource {
+  subscribe(cb: (np: NowPlaying) => void): () => void;
+}
+
+export interface RecentPlay {
+  ts: number;
+  msPlayed: number;
+  estimated: number;
+  source: string;
+  trackKey: string;
+  name: string;
+  artistName: string;
+  imageSmall: string | null;
+}
+
+export interface ArtistDetail {
+  name: string;
+  artistId: string | null;
+  imageUrl: string | null;
+  genres: string[];
+  plays: number;
+  ms: number;
+  tracks: number;
+  firstTs: number | null;
+  lastTs: number | null;
+  topTracks: TopTrack[];
+}
+
+export interface TrackDetail {
+  trackKey: string;
+  name: string;
+  artistName: string;
+  albumName: string | null;
+  durationMs: number | null;
+  imageUrl: string | null;
+  releaseDate: string | null;
+  plays: number;
+  ms: number;
+  firstTs: number | null;
+  lastTs: number | null;
+  skipRate: number | null;
+}
+
+export interface AlbumDetail {
+  name: string;
+  artistName: string;
+  albumId: string | null;
+  imageUrl: string | null;
+  plays: number;
+  ms: number;
+  tracks: number;
+  firstTs: number | null;
+  lastTs: number | null;
+  topTracks: TopTrack[];
+}
+
+export interface SearchResult {
+  tracks: { trackKey: string; name: string; artistName: string; imageSmall?: string | null }[];
+  artists: { name: string; imageSmall?: string | null }[];
+  albums: { name: string; artistName: string; imageSmall?: string | null }[];
+}
+
+export interface EnrichmentStatus {
+  tracksTotal: number;
+  tracksDone: number;
+  artistsTotal: number;
+  artistsDone: number;
+}
+
+export interface SyncGap {
+  from: number;
+  to: number;
+  at: number;
+}
+
+/**
+ * Everything the screens read. Implemented over the real StatsEngine (see
+ * engine-source.ts) for both the browser demo and the Tauri app.
+ */
+export interface StatsApi {
+  totals(range: DateRange): Promise<Totals>;
+  topTracks(range: DateRange, by: RankBy, limit: number, offset?: number): Promise<TopTrack[]>;
+  topArtists(range: DateRange, by: RankBy, limit: number, offset?: number): Promise<TopArtist[]>;
+  topAlbums(range: DateRange, by: RankBy, limit: number, offset?: number): Promise<TopAlbum[]>;
+  listeningClock(range: DateRange): Promise<{ hour: number; plays: number; ms: number }[]>;
+  weekdayHourGrid(range: DateRange): Promise<{ weekday: number; hour: number; plays: number; ms: number }[]>;
+  timeline(range: DateRange, granularity: Granularity, weekStart: WeekStart): Promise<Bucket[]>;
+  monthOfYear(range: DateRange): Promise<{ month: number; plays: number; ms: number }[]>;
+  dayOfWeek(range: DateRange, weekStart: WeekStart): Promise<{ weekday: number; plays: number; ms: number; occurrences: number; avgPlays: number; avgMs: number }[]>;
+  periodSummary(range: DateRange): Promise<Totals & { calendarDays: number; from: string | null; to: string | null; avgPlaysPerDay: number; avgMsPerDay: number; avgPlaysPerActiveDay: number; avgMsPerActiveDay: number }>;
+  streaks(range?: DateRange): Promise<Streaks>;
+  discoveryCounts(range: DateRange): Promise<{ tracks: number; artists: number }>;
+  skipRate(range: DateRange): Promise<{ plays: number; skips: number; rate: number | null }>;
+  platformBreakdown(range: DateRange): Promise<{ platform: string; plays: number; ms: number }[]>;
+  shuffleShare(range: DateRange): Promise<number | null>;
+  recentPlays(limit: number): Promise<RecentPlay[]>;
+  search(q: string): Promise<SearchResult>;
+  years(): Promise<number[]>;
+  artistDetail(name: string, range: DateRange): Promise<ArtistDetail>;
+  artistHistory(name: string, g: Granularity, range: DateRange, weekStart: WeekStart): Promise<Bucket[]>;
+  trackDetail(trackKey: string, range: DateRange): Promise<TrackDetail>;
+  trackHistory(trackKey: string, g: Granularity, range: DateRange, weekStart: WeekStart): Promise<Bucket[]>;
+  albumDetail(artistName: string, albumName: string, range: DateRange): Promise<AlbumDetail>;
+  albumHistory(artistName: string, albumName: string, g: Granularity, range: DateRange, weekStart: WeekStart): Promise<Bucket[]>;
+  /** Gaps, streaks, sessions, monthly rankings and chart series (one in-memory pass per data change). */
+  insights(): Promise<Insights>;
+  /** Raw plays for the stream editor, newest first. */
+  listPlays(opts: ListPlaysOptions): Promise<PlayRow[]>;
+  /** Plays of one track in a range; used for "played N times this month" on now playing. */
+  trackPlaysInRange(trackKey: string, range: DateRange): Promise<number>;
+}
+
+export interface DataSource {
+  readonly kind: "demo" | "tauri" | "web";
+  /** Shown in Settings → Data, e.g. "Demo library (synthetic)". */
+  readonly label: string;
+  stats: StatsApi;
+  getStatsSettings(): StatsSettings;
+  setStatsSettings(patch: Partial<StatsSettings>): void;
+  /** Fires after an import, sync, simulated play or settings change; screens re-query. */
+  onChange(cb: () => void): () => void;
+  nowPlaying?: NowPlayingSource;
+  hasData(): Promise<boolean>;
+  importExport?(): Promise<string | null>;
+  syncGaps?(): Promise<SyncGap[]>;
+  enrichmentStatus?(): Promise<EnrichmentStatus>;
+  spotify?: {
+    isConnected(): Promise<boolean>;
+    connect(): Promise<void>;
+    disconnect?(): Promise<void>;
+    syncNow(): Promise<string>;
+  };
+  /** The always-on sync server (desktop app only for now). */
+  cloud?: {
+    info(): Promise<CloudInfo>;
+    /** Checks the URL and token, saves them, and restarts in cloud mode (the window reloads). */
+    connect(url: string, apiToken: string): Promise<void>;
+    disconnect(): Promise<void>;
+    /** Opens Spotify's sign-in page; Spotify redirects back to the server, not to this app. */
+    connectSpotify(): Promise<void>;
+  };
+  /** Edit and delete streams. */
+  edits?: EditsApi;
+  /** Demo only: append a play now, to show live updates. */
+  simulatePlay?(): Promise<void>;
+}
+
+/** What Settings → Sync server shows. */
+export interface CloudInfo {
+  connected: boolean;
+  url: string | null;
+  /** Set when connected but the server could not be reached or rejected the token. */
+  error?: string;
+  signedIn?: boolean;
+  /** Spotify expires the server's sign-in 6 months after it was made. */
+  reauthBy?: number | null;
+  authError?: string | null;
+  lastPollAt?: number | null;
+  lastPollError?: string | null;
+  lastSuccessAt?: number | null;
+  pollEveryMinutes?: number;
+  playsOnServer?: number;
+}

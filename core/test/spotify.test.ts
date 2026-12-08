@@ -1,0 +1,200 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { apiTrack, clientWith, file, freshDb, row } from "./helpers.js";
+import { codeChallengeS256, buildAuthorizeUrl, parseRedirect, AuthError } from "../src/spotify/auth.js";
+import { syncRecentlyPlayed, listSyncGaps, PollScheduler } from "../src/spotify/sync.js";
+import { EnrichmentQueue } from "../src/spotify/enrichment.js";
+import { importExport } from "../src/importer/export-importer.js";
+import { StatsEngine } from "../src/stats/engine.js";
+import { NodeLoopbackListener } from "../src/spotify/node-loopback.js";
+
+const A1 = { id: "ar1", name: "Artist One" };
+
+test("PKCE S256 matches the RFC 7636 test vector", async () => {
+  assert.equal(await codeChallengeS256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+});
+
+test("authorize URL and redirect validation", async () => {
+  const req = await buildAuthorizeUrl({ clientId: "cid", redirectUri: "http://127.0.0.1:43821/callback" });
+  const u = new URL(req.url);
+  assert.equal(u.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(u.searchParams.get("scope"), "user-read-recently-played user-top-read user-read-currently-playing");
+  assert.equal(parseRedirect(`http://127.0.0.1:43821/callback?code=abc&state=${req.state}`, req.state), "abc");
+  assert.throws(() => parseRedirect("http://127.0.0.1:43821/callback?code=abc&state=evil", req.state), AuthError);
+  assert.throws(() => parseRedirect("http://127.0.0.1:43821/callback?error=access_denied", req.state), AuthError);
+});
+
+test("loopback listener receives the redirect", async () => {
+  const l = await NodeLoopbackListener.start(0 + 43_999);
+  const wait = l.waitForRedirect(2000);
+  await fetch("http://127.0.0.1:43999/callback?code=x&state=y");
+  assert.match(await wait, /code=x/);
+  await l.close();
+});
+
+test("sync inserts plays with estimated duration and metadata, and is idempotent", async () => {
+  const db = await freshDb();
+  const items = [
+    { track: apiTrack("t1", "One", A1, 200_000), played_at: "2024-05-01T10:05:00.000Z", context: null },
+    { track: apiTrack("t2", "Two", A1, 100_000), played_at: "2024-05-01T10:00:00.000Z", context: null },
+  ];
+  const { client, secrets } = await clientWith(() => ({ status: 200, body: { items, cursors: null, next: null } }));
+  const r1 = await syncRecentlyPlayed(db, client, { timeZone: "UTC" });
+  assert.deepEqual([r1.fetched, r1.inserted], [2, 2]);
+  const r2 = await syncRecentlyPlayed(db, client, { timeZone: "UTC" });
+  assert.equal(r2.inserted, 0);
+  const [p] = await db.select<{ ms_played: number; ms_estimated: number }>("SELECT ms_played, ms_estimated FROM plays WHERE track_key='spotify:track:t1'");
+  assert.deepEqual({ ...p }, { ms_played: 200_000, ms_estimated: 1 });
+  const top = await new StatsEngine(db).topTracks();
+  assert.equal(top[0]!.imageSmall, "https://img/t1/300");
+  // refresh token rotation was persisted
+  assert.equal(await secrets.get("spotify.refresh_token"), "RT2");
+});
+
+test("sync skips plays already covered by an export import", async () => {
+  const db = await freshDb();
+  await importExport(db, [file("Streaming_History_Audio_1.json", [row({ ts: "2024-05-01T10:05:03Z", spotify_track_uri: "spotify:track:t1" })])]);
+  const items = [{ track: apiTrack("t1", "One", A1), played_at: "2024-05-01T10:05:00.000Z", context: null }];
+  const { client } = await clientWith(() => ({ status: 200, body: { items, cursors: null, next: null } }));
+  const r = await syncRecentlyPlayed(db, client);
+  assert.equal(r.inserted, 0);
+});
+
+test("sync detects a gap when a full page starts after the last known play", async () => {
+  const db = await freshDb();
+  const mk = (start: number) =>
+    Array.from({ length: 50 }, (_, i) => ({ track: apiTrack(`t${start + i}`, `T${i}`, A1), played_at: new Date(Date.UTC(2024, 0, 1) + (start + i) * 240_000).toISOString(), context: null }));
+  let page = mk(0);
+  const { client } = await clientWith(() => ({ status: 200, body: { items: page, cursors: null, next: null } }));
+  await syncRecentlyPlayed(db, client);
+  page = mk(100); // 50 plays were never seen
+  const r = await syncRecentlyPlayed(db, client);
+  assert.ok(r.gap);
+  assert.equal((await listSyncGaps(db)).length, 1);
+});
+
+test("client refreshes on 401 and waits out a short 429", async () => {
+  const db = await freshDb();
+  let n = 0;
+  const { client, calls } = await clientWith(() => {
+    n++;
+    if (n === 1) return { status: 401, body: { error: { status: 401, message: "expired" } } };
+    if (n === 2) return { status: 429, headers: { "Retry-After": "2" }, body: { error: { status: 429, message: "Too many requests" } } };
+    return { status: 200, body: { items: [], cursors: null, next: null } };
+  });
+  const r = await syncRecentlyPlayed(db, client);
+  assert.equal(r.fetched, 0);
+  assert.equal(calls.filter((c) => c.startsWith("POST /api/token")).length, 2); // initial + forced refresh
+});
+
+test("enrichment fills most-played tracks first, then artists, and pauses on long 429", async () => {
+  const db = await freshDb();
+  await importExport(db, [
+    file("Streaming_History_Audio_1.json", [
+      row({ ts: "2024-01-01T00:00:00Z", spotify_track_uri: "spotify:track:rare" }),
+      row({ ts: "2024-01-02T00:00:00Z", spotify_track_uri: "spotify:track:hot" }),
+      row({ ts: "2024-01-03T00:00:00Z", spotify_track_uri: "spotify:track:hot" }),
+      row({ ts: "2024-01-04T00:00:00Z", spotify_track_uri: "spotify:track:gone" }),
+    ]),
+  ]);
+  let limited = false;
+  const { client, calls } = await clientWith((url) => {
+    if (limited) return { status: 429, headers: { "Retry-After": "3600" }, body: { error: { status: 429, message: "Too many requests", reason: "QUOTA_EXCEEDED" } } };
+    const id = url.pathname.split("/").pop()!;
+    if (url.pathname.startsWith("/v1/tracks/")) {
+      if (id === "gone") return { status: 404, body: { error: { status: 404, message: "Not found" } } };
+      return { status: 200, body: apiTrack(id, `Name ${id}`, A1) };
+    }
+    if (url.pathname.startsWith("/v1/artists/")) return { status: 200, body: { id, name: "Artist One", genres: ["indie"], images: [{ url: "https://a/640", width: 640, height: 640 }] } };
+    return { status: 500 };
+  });
+  const q = new EnrichmentQueue(db, client, { sleep: async () => {} });
+  const p = await q.run();
+  assert.deepEqual([p.tracksDone, p.artistsDone, p.failed, p.remainingTracks, p.remainingArtists], [2, 1, 1, 0, 0]);
+  const trackCalls = calls.filter((c) => c.startsWith("GET /v1/tracks/"));
+  assert.equal(trackCalls[0], "GET /v1/tracks/hot");
+  // Export names are preserved; metadata attached.
+  const [t] = await db.select<{ name: string; album_id: string }>("SELECT name, album_id FROM tracks WHERE track_key='spotify:track:hot'");
+  assert.deepEqual({ ...t }, { name: "Song A", album_id: "alb_hot" });
+  const detail = await new StatsEngine(db).artistDetail("Artist One");
+  assert.deepEqual(detail.genres, ["indie"]);
+
+  // Long rate limit: run stops and reports the pause instead of sleeping an hour.
+  await db.execute("UPDATE tracks SET enriched_at = NULL WHERE track_key='spotify:track:hot'");
+  limited = true;
+  const p2 = await q.run();
+  assert.equal(p2.pausedForMs, 3_600_000);
+  assert.equal(p2.remainingTracks, 1);
+});
+
+test("poll scheduler never overlaps runs", async () => {
+  let active = 0;
+  let maxActive = 0;
+  let runs = 0;
+  let tick: () => void = () => {};
+  const s = new PollScheduler(
+    async () => {
+      active++;
+      runs++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 10));
+      active--;
+    },
+    1000,
+    undefined,
+    { setInterval: (f) => ((tick = f), 1), clearInterval: () => {} },
+  );
+  s.start();
+  tick();
+  tick();
+  await s.runNow();
+  assert.equal(maxActive, 1);
+  assert.equal(runs, 1);
+  s.stop();
+});
+
+
+test("SpotifyClient calls the global fetch unbound, as browsers require", async () => {
+  const { SpotifyClient } = await import("../src/spotify/client.js");
+  const real = globalThis.fetch;
+  // Mimic WebView2/Chrome: fetch throws "Illegal invocation" unless `this` is the global (or undefined).
+  globalThis.fetch = function (this: unknown) {
+    if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+    return Promise.resolve(new Response(null, { status: 204 }));
+  } as typeof fetch;
+  try {
+    const c = new SpotifyClient({ accessToken: async () => "t", forceRefresh: async () => {}, isSignedIn: async () => true } as never, { maxRetries: 0 });
+    assert.equal(await c.currentlyPlaying(), null);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("re-syncing the same plays writes nothing that invalidates caches; an empty pull only commits the cursor", async () => {
+  const { ingestPlayHistory } = await import("../src/spotify/sync.js");
+  const { dataRevision } = await import("../src/db/schema.js");
+  const db = await freshDb();
+  const items = [
+    { track: apiTrack("t1", "One", A1, 200_000), played_at: "2024-05-01T10:05:00.000Z", context: null },
+    { track: apiTrack("t2", "Two", A1, 100_000), played_at: "2024-05-01T10:00:00.000Z", context: null },
+  ];
+  const first = await ingestPlayHistory(db, items, { timeZone: "UTC" });
+  assert.equal(first.inserted, 2);
+  const rev = await dataRevision(db);
+  assert.ok(rev > 0);
+  const again = await ingestPlayHistory(db, items, { timeZone: "UTC" });
+  assert.equal(again.inserted, 0);
+  assert.equal(await dataRevision(db), rev, "no data change, no revision bump");
+  // A changed album image is a real change.
+  const t1 = apiTrack("t1", "One", A1, 200_000);
+  t1.album.images = [{ url: "https://i.scdn.co/new-large", width: 640, height: 640 }];
+  await ingestPlayHistory(db, [{ ...items[0]!, track: t1 }], { timeZone: "UTC" });
+  assert.ok((await dataRevision(db)) > rev);
+  const rev2 = await dataRevision(db);
+  const logBefore = (await db.select<{ n: number }>("SELECT COUNT(*) AS n FROM sync_log"))[0]!.n;
+  const empty = await ingestPlayHistory(db, [], { timeZone: "UTC", extra: [{ sql: "INSERT INTO kv(key, value) VALUES ('cursor', '7')" }] });
+  assert.deepEqual(empty, { fetched: 0, inserted: 0, gap: null });
+  assert.equal(await dataRevision(db), rev2);
+  assert.equal((await db.select<{ n: number }>("SELECT COUNT(*) AS n FROM sync_log"))[0]!.n, logBefore);
+  assert.equal((await db.select<{ value: string }>("SELECT value FROM kv WHERE key = 'cursor'"))[0]!.value, "7");
+});

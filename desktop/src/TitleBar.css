@@ -1,0 +1,26 @@
+/* Custom title bar for the frameless desktop window. */
+:root { --titlebar-h: 32px; }
+
+.titlebar {
+  position: fixed; top: 0; left: 0; right: 0; height: var(--titlebar-h);
+  z-index: 1000; display: flex; justify-content: flex-end;
+  user-select: none; -webkit-user-select: none;
+}
+.titlebar-controls { display: flex; height: 100%; }
+.tb-btn {
+  width: 46px; height: 100%; display: grid; place-items: center;
+  background: transparent; border: 0; padding: 0; border-radius: 0;
+  color: rgba(255, 255, 255, 0.78); cursor: default;
+  transition: background 120ms, color 120ms;
+}
+.tb-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.tb-btn:active { background: rgba(255, 255, 255, 0.05); }
+.tb-close:hover { background: #c42b1c; color: #fff; }
+.tb-close:active { background: #b22a1b; }
+.tb-btn:focus-visible { outline: 2px solid var(--accent, #1db954); outline-offset: -2px; }
+
+/* Make room so nothing interactive sits under the 32px strip. The sticky page
+   header grows upwards to fill it, so its glass reaches the window's top edge. */
+html.tauri .topbar { padding-top: calc(16px + var(--titlebar-h)); }
+html.tauri .sidebar { padding-top: calc(8px + var(--titlebar-h)); }
+html.tauri .main > :not(.topbar):first-child { margin-top: var(--titlebar-h); }
