@@ -4,6 +4,9 @@
 import { createServer } from "vite";
 import { chromium, webkit } from "playwright";
 import { fileURLToPath } from "node:url";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
 const which = arg("browser", "chromium");
@@ -12,7 +15,11 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const server = await createServer({ root, configFile: `${root}/vite.config.ts`, server: { port: 5199, strictPort: true }, logLevel: "error" });
 await server.listen();
 const exe = arg("executable", process.env.CHROME_PATH);
-const browser = await (which === "webkit" ? webkit : chromium).launch(exe && which === "chromium" ? { executablePath: exe } : {});
+// A persistent profile, not the default throwaway context: WebKit treats a
+// throwaway context like Private Browsing, where OPFS sync access handles
+// fail ("unknown transient reason"). Real home-screen Safari is persistent.
+const profile = mkdtempSync(join(tmpdir(), "trackr-browser-"));
+const browser = await (which === "webkit" ? webkit : chromium).launchPersistentContext(profile, exe && which === "chromium" ? { executablePath: exe } : {});
 let failed = false;
 try {
   const page = await browser.newPage();
@@ -30,6 +37,7 @@ try {
 } finally {
   await browser.close();
   await server.close();
+  rmSync(profile, { recursive: true, force: true });
 }
 console.log(failed ? "FAILED" : "PASSED");
 process.exit(failed ? 1 : 0);

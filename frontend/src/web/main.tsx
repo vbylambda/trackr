@@ -129,6 +129,8 @@ function registerServiceWorker() {
 })().catch((e: Error & { code?: string }) => {
   say(e?.code === "OTHER_TAB" || /another tab/.test(e?.message ?? "")
     ? "Trackr is already open in another tab or window. Close it there, then reload this page."
+    : /transient reason|SecurityError|NotAllowedError|getDirectory/i.test(`${e?.name ?? ""} ${e?.message ?? ""}`)
+    ? "This browser won't let Trackr keep its data here. Private Browsing does this: open Trackr in a normal tab, or from the Home Screen icon."
     : `Trackr couldn't start: ${e?.message ?? e}`);
   boot.querySelector(".boot-mark")?.remove();
 });
