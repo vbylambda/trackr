@@ -18,6 +18,9 @@
     "oauth:allow-start",
     "oauth:allow-cancel",
     "dialog:allow-open",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled",
     "fs:allow-read-dir",
     "fs:allow-read-text-file",
     {

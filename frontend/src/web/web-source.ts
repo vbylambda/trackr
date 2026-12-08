@@ -159,6 +159,10 @@ export async function createWebSource(opts: { file?: string; settings?: Partial<
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
       },
+      async restore(file: File) {
+        await api.restoreDatabase(new Uint8Array(await file.arrayBuffer()));
+        reload();
+      },
       async erase() {
         await api.disconnect().catch(() => {});
         await api.destroy();

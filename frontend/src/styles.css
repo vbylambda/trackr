@@ -532,6 +532,8 @@ input[type="range"] { width: 180px; accent-color: var(--accent); }
 .meter i { display: block; height: 100%; background: var(--accent); }
 .gaps { display: grid; gap: 6px; font-size: 0.84rem; color: var(--muted); }
 .gaps li { display: flex; align-items: center; gap: 8px; }
+.backup-list { display: grid; gap: 4px; max-height: 240px; overflow: auto; }
+.backup-list li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line, rgba(255,255,255,0.06)); font-size: 0.86rem; }
 
 /* ==========================================================================
    Search palette, onboarding, boot

@@ -18,6 +18,7 @@ export const DEVICE_ONLY: ReadonlySet<keyof Settings> = new Set<keyof Settings>(
   "pollMinutes", // desktop-only direct polling
   "nowPlayingSec",
   "timeZone", // always UK time anyway
+  "closeToTray", // desktop only
 ]);
 
 const SHARED = (Object.keys(DEFAULTS) as (keyof Settings)[]).filter((k) => !DEVICE_ONLY.has(k));

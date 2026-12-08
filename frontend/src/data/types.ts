@@ -210,10 +210,24 @@ export interface DataSource {
   edits?: EditsApi;
   /** Demo only: append a play now, to show live updates. */
   simulatePlay?(): Promise<void>;
+  /** Desktop only: Windows start-up and the tray. */
+  system?: {
+    autostart: { get(): Promise<boolean>; set(on: boolean): Promise<void> };
+    setCloseToTray(on: boolean): Promise<void>;
+  };
+  /** Desktop only: automatic and manual backups in the app's data folder. */
+  backups?: {
+    list(): Promise<{ path: string; bytes: number; modifiedMs: number }[]>;
+    create(): Promise<void>;
+    /** Restores a backup (the current library is backed up first), then reloads. */
+    restore(path: string): Promise<void>;
+  };
   /** Web app only: this browser's copy of the library. */
   device?: {
     info(): Promise<{ dbBytes: number; usage: number | null; quota: number | null; persisted: boolean | null; schemaVersion: number; sqlite: string; lastPullAt: number | null }>;
     download(): Promise<void>;
+    /** Replaces this browser's library with a downloaded database or a desktop backup, then reloads. */
+    restore(file: File): Promise<void>;
     /** Deletes this browser's copy (the server keeps everything) and forgets the server. */
     erase(): Promise<void>;
   };

@@ -109,6 +109,19 @@ try {
   const settingsSynced = await page2.waitForFunction(() => window.__settings.get().notableArtist === 77 && window.__settings.get().accent === "#3b82f6", null, { timeout: 15_000 }).then(() => true, () => false);
   const deviceOnlyKept = await page2.evaluate(() => window.__settings.get().fontScale !== 120);
 
+  // Backup and restore: a downloaded copy restores into the same browser intact.
+  const restoreOk = await page2.evaluate(async () => {
+    const before = (await window.__trackr.source.stats.totals({})).plays;
+    const bytes = await window.__trackr.worker.exportDatabase();
+    const bad = await window.__trackr.worker.restoreDatabase(new Uint8Array([1, 2, 3])).then(() => "accepted", (e) => e.message);
+    await window.__trackr.worker.restoreDatabase(bytes);
+    return { before, bad };
+  });
+  await page2.reload();
+  await page2.waitForFunction(() => window.__trackr && document.querySelector(".app"), null, { timeout: 60_000 });
+  const afterRestore = await page2.evaluate(() => window.__trackr.source.stats.totals({}).then((t) => t.plays));
+  const restored = restoreOk.bad !== "accepted" && afterRestore === restoreOk.before;
+
   const devices = await master.listDevices();
   await master.revokeDevice(conn.deviceId);
   const afterRevoke = await page.evaluate(async () => { try { await window.__trackr.worker.cloudStatus(); return "ok"; } catch (e) { return String(e.message); } });
@@ -124,10 +137,11 @@ try {
     editSyncedToSecondDevice: editSynced,
     settingsSyncedToSecondDevice: settingsSynced,
     deviceOnlySettingStayedLocal: deviceOnlyKept,
+    restoreRoundTrip: restored,
     pageErrors: errors,
   };
   console.log(JSON.stringify(result, null, 2));
-  failed = !(result.ipStrippedOnServer && result.paired && result.webPlays === expected && result.stillConnectedAfterReload && result.deviceListed && result.refusedAfterRevoke && editSynced && settingsSynced && deviceOnlyKept && errors.length === 0);
+  failed = !(result.ipStrippedOnServer && result.paired && result.webPlays === expected && result.stillConnectedAfterReload && result.deviceListed && result.refusedAfterRevoke && editSynced && settingsSynced && deviceOnlyKept && restored && errors.length === 0);
 } catch (e) {
   console.error(e);
   failed = true;

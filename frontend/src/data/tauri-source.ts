@@ -55,6 +55,11 @@ interface Helpers {
   cloudStatus?(): Promise<CloudStatusLike | null>;
   connectCloud?(url: string, apiToken: string): Promise<unknown>;
   disconnectCloud?(): Promise<void>;
+  backupNow?(): Promise<unknown>;
+  listBackups?(): Promise<{ path: string; bytes: number; modifiedMs: number }[]>;
+  restoreBackup?(path: string): Promise<unknown>;
+  autostart?: { get(): Promise<boolean>; set(on: boolean): Promise<void> };
+  setCloseToTray?(on: boolean): Promise<void>;
 }
 
 export function createTauriSource(b: BackendLike, fns: Helpers): DataSource {
@@ -110,6 +115,17 @@ export function createTauriSource(b: BackendLike, fns: Helpers): DataSource {
       b.mode === "cloud",
     ),
     enrichmentStatus: () => stats.enrichmentStatus(),
+    backups: fns.backupNow && fns.listBackups && fns.restoreBackup
+      ? {
+          list: () => fns.listBackups!(),
+          create: async () => { await fns.backupNow!(); },
+          async restore(path: string) {
+            await fns.restoreBackup!(path);
+            location.reload();
+          },
+        }
+      : undefined,
+    system: fns.autostart && fns.setCloseToTray ? { autostart: fns.autostart, setCloseToTray: fns.setCloseToTray } : undefined,
     spotify: {
       isConnected: () => b.tokens.isSignedIn(),
       async connect() {
