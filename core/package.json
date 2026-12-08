@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --no-warnings=ExperimentalWarning --import tsx --test --test-concurrency=1 test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "bench": "node --no-warnings=ExperimentalWarning --import tsx test/bench.ts"
+    "bench": "node --no-warnings=ExperimentalWarning --import tsx test/bench.ts",
+    "dedup-report": "node --no-warnings=ExperimentalWarning --import tsx scripts/dedup-report.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

@@ -1,5 +1,5 @@
 import type { DbAdapter, SqlValue } from "../db/adapter.js";
-import { LocalTimeConverter, localDateMs, localDateString, systemTimeZone } from "../util/time.js";
+import { APP_TIME_ZONE, LocalTimeConverter, localDateMs, localDateString } from "../util/time.js";
 import type { Insights } from "./insights.js";
 
 /** Inclusive local-date range, "YYYY-MM-DD". Either end may be omitted. */
@@ -26,7 +26,7 @@ export const DEFAULT_SETTINGS: StatsSettings = {
   minPlayMs: 30_000,
   includeEstimated: true,
   includeIncognito: true,
-  timeZone: systemTimeZone(),
+  timeZone: APP_TIME_ZONE,
 };
 
 export interface TopTrack {

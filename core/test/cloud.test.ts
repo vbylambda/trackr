@@ -63,3 +63,13 @@ test("CloudTokenSource caches until a minute before expiry and shares one reques
   await src.forceRefresh();
   assert.equal(await src.accessToken(), "AT3");
 });
+
+test("the time zone is fixed to UK time, whatever is stored", async () => {
+  const { sanitizeSettings, DEFAULT_APP_SETTINGS } = await import("../src/settings.js");
+  assert.equal(DEFAULT_APP_SETTINGS.time.timeZone, "Europe/London");
+  assert.equal(sanitizeSettings({ time: { timeZone: "America/New_York" } }).time.timeZone, "Europe/London");
+  const { LocalTimeConverter } = await import("../src/util/time.js");
+  const c = new LocalTimeConverter();
+  assert.equal(c.toLocal(Date.UTC(2026, 6, 1, 0, 30)), Date.UTC(2026, 6, 1, 1, 30), "BST: UTC+1 in summer");
+  assert.equal(c.toLocal(Date.UTC(2026, 0, 1, 0, 30)), Date.UTC(2026, 0, 1, 0, 30), "GMT in winter");
+});

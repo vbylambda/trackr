@@ -11,6 +11,12 @@
  * years of plays then costs about one Intl call per day spanned instead
  * of one per play.
  */
+/**
+ * Trackr always shows UK time, on every device and wherever it is used.
+ * The IANA zone covers the switch to and from BST automatically.
+ */
+export const APP_TIME_ZONE = "Europe/London";
+
 export class LocalTimeConverter {
   private readonly fmt: Intl.DateTimeFormat;
   /** Offset per UTC quarter-hour, computed with Intl. */
@@ -19,7 +25,7 @@ export class LocalTimeConverter {
   private readonly days = new Map<number, number | null>();
   readonly timeZone: string;
 
-  constructor(timeZone: string = systemTimeZone()) {
+  constructor(timeZone: string = APP_TIME_ZONE) {
     this.timeZone = timeZone;
     this.fmt = new Intl.DateTimeFormat("en-US", {
       timeZone,

@@ -11,10 +11,13 @@
     "db:migrate:local": "wrangler d1 migrations apply trackr-sync --local",
     "db:migrate": "wrangler d1 migrations apply trackr-sync --remote",
     "deploy": "wrangler deploy",
+    "deploy:staging": "wrangler deploy --env staging",
+    "db:migrate:staging": "wrangler d1 migrations apply trackr-sync-staging --remote --env staging",
     "secrets": "node --import tsx scripts/make-secrets.ts",
     "connect": "node --import tsx scripts/connect.ts",
     "status": "node --import tsx scripts/status.ts",
-    "test-email": "node --import tsx scripts/test-email.ts"
+    "test-email": "node --import tsx scripts/test-email.ts",
+    "scrub-exports": "node --import tsx scripts/scrub-exports.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

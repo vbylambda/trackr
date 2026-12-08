@@ -90,6 +90,10 @@ async function boot(): Promise<Backend> {
 
   const settings = await SettingsStore.load(db);
   const s = settings.get();
+  // Trackr is fixed to UK time. A database whose local times were computed
+  // in another zone (older versions used the PC's zone) is converted once.
+  const applied = await kvGet(db, "settings.timezone_applied");
+  if (applied && applied !== s.time.timeZone) await recomputeLocalTimes(db, s.time.timeZone);
   const stats = new StatsEngine(db, statsSettingsFrom(s));
   const cloudToken = s.cloud.enabled && s.cloud.url ? await secrets.get(CLOUD_TOKEN_KEY) : null;
   const cloud = cloudToken ? new CloudClient({ url: s.cloud.url, apiToken: cloudToken }) : null;

@@ -1,6 +1,6 @@
 import type { DbAdapter, Stmt } from "../db/adapter.js";
 import { kvGet } from "../db/schema.js";
-import { importExport, isAudioHistoryFile, type ExportFile, type ImportOptions, type ImportResult } from "../importer/export-importer.js";
+import { importExport, isAudioHistoryFile, stripExportText, type ExportFile, type ImportOptions, type ImportResult } from "../importer/export-importer.js";
 import { ingestPlayHistory } from "../spotify/sync.js";
 import { APPLY_EDITS, markEditsUploaded, pendingEditUploads, remoteEditStmts } from "../edits/edits.js";
 import { BUMP_DATA_REV } from "../db/adapter.js";
@@ -225,7 +225,8 @@ export async function uploadExportFiles(
   });
   for (const [fileIndex, f] of audio.entries()) {
     const name = f.name.split(/[\\/]/).pop() ?? f.name;
-    const raw = new TextEncoder().encode(f.text);
+    // IP addresses and other fields Trackr doesn't use never leave the device.
+    const raw = new TextEncoder().encode(stripExportText(f.text));
     const sha = await sha256Hex(raw);
     const gz = await gzip(raw);
     const parts = Math.max(1, Math.ceil(gz.length / EXPORT_PART_BYTES));
@@ -245,7 +246,7 @@ export async function uploadExportFiles(
   return res;
 }
 
-async function downloadExportFile(cloud: CloudClient, sha: string, parts: number): Promise<string> {
+export async function downloadExportFile(cloud: CloudClient, sha: string, parts: number): Promise<string> {
   const chunks: Uint8Array[] = [];
   for (let n = 0; n < parts; n++) chunks.push(fromBase64(await cloud.getExportPart(sha, n)));
   const raw = await gunzip(concat(chunks));

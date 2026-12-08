@@ -148,14 +148,7 @@ export function SettingsPage() {
         { label: "Week starts on", render: seg("weekStart", [{ value: 1, label: "Monday" }, { value: 0, label: "Sunday" }]) },
         { label: "Clock", render: seg("clock", [{ value: "24", label: "24-hour" }, { value: "12", label: "12-hour" }]) },
         { label: "Average per day uses", desc: "Calendar days means a week off lowers your average.", keys: "average mean", render: seg("avgBasis", [{ value: "calendar", label: "All days" }, { value: "active", label: "Listening days" }]) },
-        {
-          label: "Time zone", adv: true, desc: "Changing it recalculates local times for every play (the desktop app does this on import).", keys: "timezone tz",
-          render: () => (
-            <select className="input" value={s.timeZone} onChange={(e) => set("timeZone", e.target.value)}>
-              {zones(s.timeZone).map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}
-            </select>
-          ),
-        },
+        { label: "Time zone", desc: "Trackr always uses UK time, switching to BST and back automatically, so every device shows the same days and hours.", keys: "timezone tz bst gmt", render: () => <span className="pill">UK time</span> },
       ],
     },
     {
@@ -245,11 +238,6 @@ export function SettingsPage() {
       </div>
     </>
   );
-}
-
-function zones(current: string): string[] {
-  const all = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
-  return all.includes(current) ? all : [current, ...all];
 }
 
 function Reorder<T extends string>({ list, names, onChange }: { list: { id: T; on: boolean }[]; names: Record<T, string>; onChange: (l: { id: T; on: boolean }[]) => void }) {

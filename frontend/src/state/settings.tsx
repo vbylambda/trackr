@@ -66,7 +66,8 @@ export interface Settings {
   confirmSingleDelete: boolean;
 }
 
-const SYSTEM_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+/** Trackr always uses UK time (BST included), whatever the device says. */
+export const APP_TIME_ZONE = "Europe/London";
 
 export const DEFAULTS: Settings = {
   accent: "#1ed760",
@@ -111,7 +112,7 @@ export const DEFAULTS: Settings = {
   minPlaySec: 30,
   includeEstimated: true,
   includeIncognito: true,
-  timeZone: SYSTEM_TZ,
+  timeZone: APP_TIME_ZONE,
   weekStart: 1,
   clock: "24",
   avgBasis: "calendar",
@@ -170,7 +171,7 @@ export const localPersistence: SettingsPersistence = {
 };
 
 function merge(saved: Partial<Settings> | null): Settings {
-  const s = { ...DEFAULTS, ...(saved ?? {}) };
+  const s = { ...DEFAULTS, ...(saved ?? {}), timeZone: APP_TIME_ZONE };
   // Keep module lists complete if new modules were added since saving.
   const fix = <T extends { id: string }>(list: T[], def: T[]) => [...list.filter((x) => def.some((d) => d.id === x.id)), ...def.filter((d) => !list.some((x) => x.id === d.id))];
   s.homeModules = fix(s.homeModules, DEFAULTS.homeModules);
