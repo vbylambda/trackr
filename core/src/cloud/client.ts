@@ -63,6 +63,14 @@ export interface CloudChanges {
   status: CloudStatus;
 }
 
+/** One shared setting as the server stores it. */
+export interface CloudSetting {
+  key: string;
+  /** JSON text. */
+  value: string;
+  updated_at: number;
+}
+
 export class CloudError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
@@ -160,6 +168,16 @@ export class CloudClient {
   }
 
   /** Makes a one-time pairing code (10 minutes) another device can trade for its own token. */
+  /** Shared settings: every key with its value (JSON text) and when it last changed. */
+  getSettings(): Promise<{ items: CloudSetting[] }> {
+    return this.json("GET", "/v1/settings");
+  }
+
+  /** Stores settings; the server keeps whichever change is newer per key, and returns the result. */
+  putSettings(items: readonly CloudSetting[]): Promise<{ items: CloudSetting[] }> {
+    return this.json("PUT", "/v1/settings", { body: JSON.stringify({ items }), contentType: "application/json" });
+  }
+
   createPairingCode(): Promise<{ code: string; expires_at: number }> {
     return this.json("POST", "/v1/devices/pairing");
   }

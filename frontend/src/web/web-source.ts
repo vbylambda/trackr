@@ -219,6 +219,7 @@ export async function createWebSource(opts: { file?: string; settings?: Partial<
       createPairingCode: () => api.createPairingCode(),
       devices: () => api.listDevices(),
       revokeDevice: (id) => api.revokeDevice(id),
+      settings: { get: () => api.getSettings(), put: (items) => api.putSettings(items) },
     },
   };
 

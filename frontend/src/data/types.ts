@@ -200,6 +200,11 @@ export interface DataSource {
     createPairingCode?(): Promise<{ code: string; expires_at: number }>;
     devices?(): Promise<{ devices: PairedDevice[]; migrated: boolean; me?: string }>;
     revokeDevice?(id: string): Promise<unknown>;
+    /** Settings shared through the server (see state/settings-sync.ts). Rejects when not connected. */
+    settings?: {
+      get(): Promise<SharedSetting[]>;
+      put(items: SharedSetting[]): Promise<SharedSetting[]>;
+    };
   };
   /** Edit and delete streams. */
   edits?: EditsApi;
@@ -212,6 +217,13 @@ export interface DataSource {
     /** Deletes this browser's copy (the server keeps everything) and forgets the server. */
     erase(): Promise<void>;
   };
+}
+
+/** One setting as the sync server stores it: value is JSON text. */
+export interface SharedSetting {
+  key: string;
+  value: string;
+  updated_at: number;
 }
 
 export interface PairedDevice {

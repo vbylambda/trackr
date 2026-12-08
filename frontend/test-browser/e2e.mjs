@@ -84,6 +84,31 @@ try {
   await page.waitForFunction(() => window.__trackr && document.querySelector(".app"), null, { timeout: 60_000 });
   const stillConnected = await page.evaluate(() => window.__trackr.worker.connection());
 
+  // Second device: a stream deleted and a setting changed on the first must reach it.
+  const page2 = await (await browser.newContext()).newPage();
+  page2.on("pageerror", (e) => errors.push(String(e)));
+  const { code: code2 } = await master.createPairingCode();
+  await page2.goto(`${BASE}/index.html`);
+  await page2.waitForSelector("#code");
+  await page2.fill("#srv", BASE);
+  await page2.fill("#code", code2);
+  await page2.getByRole("button", { name: "Connect" }).click();
+  await page2.waitForFunction(() => window.__trackr && document.querySelector(".app") && window.__settings, null, { timeout: 180_000 });
+  await page2.waitForFunction(async () => (await window.__trackr.worker.hasData()) === true, null, { timeout: 180_000 });
+
+  const [{ play_id: victim }] = await page.evaluate(() => window.__trackr.worker.query("SELECT play_id FROM plays ORDER BY ts DESC LIMIT 1"));
+  await page.evaluate((id) => window.__trackr.source.edits.deletePlays([id]), victim);
+  await page.evaluate(() => window.__settings.patch({ notableArtist: 77, accent: "#3b82f6", fontScale: 120 }));
+  await page.waitForTimeout(2500); // settings are sent after a 1.5 s pause
+  await page.evaluate(() => window.__trackr.syncNow());
+  await page2.evaluate(() => window.__trackr.syncNow());
+  const editSynced = await page2.waitForFunction(async (n) => (await window.__trackr.source.stats.totals({})).plays === n - 1, webTotals.plays, { timeout: 30_000 }).then(() => true, () => false);
+  // Settings are pulled at start and when the app comes back to the front: reload to force it.
+  await page2.reload();
+  await page2.waitForFunction(() => window.__settings, null, { timeout: 60_000 });
+  const settingsSynced = await page2.waitForFunction(() => window.__settings.get().notableArtist === 77 && window.__settings.get().accent === "#3b82f6", null, { timeout: 15_000 }).then(() => true, () => false);
+  const deviceOnlyKept = await page2.evaluate(() => window.__settings.get().fontScale !== 120);
+
   const devices = await master.listDevices();
   await master.revokeDevice(conn.deviceId);
   const afterRevoke = await page.evaluate(async () => { try { await window.__trackr.worker.cloudStatus(); return "ok"; } catch (e) { return String(e.message); } });
@@ -96,10 +121,13 @@ try {
     stillConnectedAfterReload: !!stillConnected,
     deviceListed: devices.devices.some((d) => d.id === conn.deviceId),
     refusedAfterRevoke: /revoked|wrong|Missing/i.test(afterRevoke),
+    editSyncedToSecondDevice: editSynced,
+    settingsSyncedToSecondDevice: settingsSynced,
+    deviceOnlySettingStayedLocal: deviceOnlyKept,
     pageErrors: errors,
   };
   console.log(JSON.stringify(result, null, 2));
-  failed = !(result.ipStrippedOnServer && result.paired && result.webPlays === expected && result.stillConnectedAfterReload && result.deviceListed && result.refusedAfterRevoke && errors.length === 0);
+  failed = !(result.ipStrippedOnServer && result.paired && result.webPlays === expected && result.stillConnectedAfterReload && result.deviceListed && result.refusedAfterRevoke && editSynced && settingsSynced && deviceOnlyKept && errors.length === 0);
 } catch (e) {
   console.error(e);
   failed = true;

@@ -186,7 +186,7 @@ export function SettingsPage() {
     },
     {
       id: "cloud", title: "Sync server", icon: "link",
-      note: "Your own always-on server records plays every 15 minutes even when this PC is off, and keeps every device in step.",
+      note: "Your own always-on server records plays every 15 minutes even when this PC is off, and keeps every device in step: plays, stream edits and settings. Text size, density, background and the sidebar stay per device.",
       rows: [
         { label: "Server", keys: "cloud sync worker cloudflare devices always on", full: true, render: () => <CloudPanel /> },
       ],

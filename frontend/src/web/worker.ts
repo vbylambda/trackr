@@ -252,6 +252,8 @@ const api = {
   createPairingCode: () => (cloud ? cloud.createPairingCode() : Promise.reject(new Error("Not connected."))),
   listDevices: () => (cloud ? cloud.listDevices() : Promise.reject(new Error("Not connected."))),
   revokeDevice: (id: string) => (cloud ? cloud.revokeDevice(id) : Promise.reject(new Error("Not connected."))),
+  getSettings: async () => (cloud ? (await cloud.getSettings()).items : Promise.reject(new Error("Not connected."))),
+  putSettings: async (items: { key: string; value: string; updated_at: number }[]) => (cloud ? (await cloud.putSettings(items)).items : Promise.reject(new Error("Not connected."))),
   startSpotifySignIn: () => (cloud ? cloud.startSignIn() : Promise.reject(new Error("Not connected."))),
 
   /** Raw SQL for diagnostics and tests. Read-only statements only. */
