@@ -8,7 +8,7 @@ export class ShimD1 implements D1Database {
   readonly raw: DatabaseSync;
   /** Counts top-level queries (a batch is one), like D1's per-invocation limit. */
   queries = 0;
-  constructor(migrations = ["0001_init.sql", "0002_reminders.sql", "0003_edits.sql"]) {
+  constructor(migrations = ["0001_init.sql", "0002_reminders.sql", "0003_edits.sql", "0004_devices.sql"]) {
     this.raw = new DatabaseSync(":memory:");
     for (const m of migrations) this.raw.exec(readFileSync(new URL(`../migrations/${m}`, import.meta.url), "utf8"));
   }

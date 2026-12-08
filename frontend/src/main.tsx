@@ -18,7 +18,7 @@ createDemoSource({
     minPlayMs: (saved?.minPlaySec ?? 30) * 1000,
     includeEstimated: saved?.includeEstimated ?? true,
     includeIncognito: saved?.includeIncognito ?? true,
-    timeZone: saved?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    timeZone: "Europe/London",
   },
 }).then((source) => {
   boot.classList.add("done");

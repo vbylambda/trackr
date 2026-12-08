@@ -92,3 +92,18 @@ test("recomputeLocalTimes moves local hours when the timezone changes", async ()
   const hours = (await db.select<{ h: string }>("SELECT strftime('%H', ts_local/1000, 'unixepoch') h FROM plays ORDER BY ts")).map((r) => r.h);
   assert.deepEqual(hours, ["07", "08"]); // EST in January, EDT in July
 });
+
+test("stripExportText drops IP addresses and user agents but keeps every field the importer reads", async () => {
+  const { stripExportText, exportTextHasPrivateFields, parseExportFiles } = await import("../src/importer/export-importer.js");
+  const row = { ts: "2024-05-01T12:00:00Z", platform: "ios", ms_played: 200000, conn_country: "GB", ip_addr: "203.0.113.9", user_agent_decrypted: "x",
+    master_metadata_track_name: "Song", master_metadata_album_artist_name: "Artist", master_metadata_album_album_name: "Album", spotify_track_uri: "spotify:track:1",
+    reason_start: "trackdone", reason_end: "trackdone", shuffle: false, skipped: null, offline: false, incognito_mode: false };
+  const raw = JSON.stringify([row]);
+  assert.equal(exportTextHasPrivateFields(raw), true);
+  const out = stripExportText(raw);
+  assert.equal(exportTextHasPrivateFields(out), false);
+  assert.equal(stripExportText(out), out, "stripping is idempotent, so the SHA is stable");
+  const { ip_addr: _ip, user_agent_decrypted: _ua, ...kept } = row;
+  assert.deepEqual(parseExportFiles([{ name: "Streaming_History_Audio_2024.json", text: out }]).rows, [kept]);
+  assert.equal(stripExportText("not json"), "not json");
+});

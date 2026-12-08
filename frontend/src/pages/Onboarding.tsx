@@ -13,9 +13,9 @@ export function Onboarding() {
         <ol>
           <li>Open <b>spotify.com → Account → Privacy settings</b>.</li>
           <li>Tick <b>Extended streaming history</b> and request it. Spotify says it can take up to 30 days.</li>
-          <li>When the email arrives, unzip it and choose that folder below.</li>
+          <li>{source.kind === "web" ? "When the email arrives, download the zip and choose it below. If another device already imported it, connect to your sync server instead and it arrives by itself." : "When the email arrives, unzip it and choose that folder below."}</li>
         </ol>
-        {source.importExport ? <button className="btn primary lg" onClick={() => source.importExport!()}>Choose export folder…</button> : <p className="muted">Importing needs the desktop app.</p>}
+        {source.importExport ? <button className="btn primary lg" onClick={() => source.importExport!()}>{source.kind === "web" ? "Choose the zip or JSON files…" : "Choose export folder…"}</button> : <p className="muted">Importing needs the desktop app.</p>}
         {source.spotify && <button className="btn lg" onClick={() => source.spotify!.connect()}>Connect Spotify for live plays</button>}
       </div>
     </div>

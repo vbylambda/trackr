@@ -1,6 +1,6 @@
 import type { DbAdapter } from "./db/adapter.js";
 import type { StatsSettings } from "./stats/engine.js";
-import { systemTimeZone } from "./util/time.js";
+import { APP_TIME_ZONE } from "./util/time.js";
 
 /**
  * All user settings, persisted as one JSON document in kv ('settings').
@@ -95,7 +95,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     showRankChange: true,
   },
   counting: { minPlayMs: 30_000, includeEstimated: true, includeIncognito: true },
-  time: { timeZone: systemTimeZone(), weekStart: 1, clock: "24h" },
+  time: { timeZone: APP_TIME_ZONE, weekStart: 1, clock: "24h" },
   spotify: { pollMinutes: 30, nowPlayingSeconds: 5, nowPlayingHiddenSeconds: 60, enrichmentEnabled: true, enrichmentIntervalMs: 500 },
   cloud: { enabled: false, url: "", pullMinutes: 5, downloadExports: true },
   system: { startWithWindows: false, minimiseToTray: true, closeToTray: false, autoBackupDays: 7 },
@@ -128,15 +128,8 @@ const serverUrl: Rule = (v, d) => {
     return d;
   }
 };
-const tz: Rule = (v, d) => {
-  if (typeof v !== "string") return d;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: v });
-    return v;
-  } catch {
-    return d;
-  }
-};
+/** The time zone is fixed to UK time; any stored value is replaced. */
+const tz: Rule = () => APP_TIME_ZONE;
 
 const RULES: { [G in SettingsGroup]: { [K in keyof AppSettings[G]]: Rule } } = {
   appearance: {

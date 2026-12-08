@@ -1,3 +1,5 @@
+import qrcode from "qrcode-generator";
+import { WEB_APP_URL } from "../data/types";
 import { useState, type ReactNode } from "react";
 import { Header } from "../components/Shell";
 import { Card, Segmented, Toggle } from "../components/ui";
@@ -148,14 +150,7 @@ export function SettingsPage() {
         { label: "Week starts on", render: seg("weekStart", [{ value: 1, label: "Monday" }, { value: 0, label: "Sunday" }]) },
         { label: "Clock", render: seg("clock", [{ value: "24", label: "24-hour" }, { value: "12", label: "12-hour" }]) },
         { label: "Average per day uses", desc: "Calendar days means a week off lowers your average.", keys: "average mean", render: seg("avgBasis", [{ value: "calendar", label: "All days" }, { value: "active", label: "Listening days" }]) },
-        {
-          label: "Time zone", adv: true, desc: "Changing it recalculates local times for every play (the desktop app does this on import).", keys: "timezone tz",
-          render: () => (
-            <select className="input" value={s.timeZone} onChange={(e) => set("timeZone", e.target.value)}>
-              {zones(s.timeZone).map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}
-            </select>
-          ),
-        },
+        { label: "Time zone", desc: "Trackr always uses UK time, switching to BST and back automatically, so every device shows the same days and hours.", keys: "timezone tz bst gmt", render: () => <span className="pill">UK time</span> },
       ],
     },
     {
@@ -163,9 +158,12 @@ export function SettingsPage() {
       rows: [
         { label: "Source", desc: source.label, render: () => <span className={`pill ${source.kind === "demo" ? "warn" : ""}`}>{source.kind === "demo" ? "Demo" : "Your library"}</span> },
         {
-          label: "Import export folder", desc: "Your Spotify “Extended streaming history” folder. Re-importing is safe; duplicates are skipped.", keys: "import json",
-          render: () => source.importExport ? <button className="btn" onClick={() => source.importExport!()}>Choose folder…</button> : <span className="muted small">Desktop app only</span>,
+          label: source.kind === "web" ? "Import Spotify export" : "Import export folder",
+          desc: source.kind === "web" ? "The zip from Spotify's “Extended streaming history” email, or the JSON files in it. Re-importing is safe; duplicates are skipped." : "Your Spotify “Extended streaming history” folder. Re-importing is safe; duplicates are skipped.",
+          keys: "import json zip",
+          render: () => source.importExport ? <button className="btn" onClick={() => source.importExport!()}>{source.kind === "web" ? "Choose file…" : "Choose folder…"}</button> : <span className="muted small">Desktop app only</span>,
         },
+        ...(source.device ? [{ label: "This device", keys: "storage diagnostics download erase reset browser", full: true, render: () => <DevicePanel /> }] : []),
         {
           label: "Edit streams", desc: "Fix the track, time or length of a stream, or delete streams (for example when someone else used your account). Every change can be undone.", keys: "delete remove fix edit plays history",
           render: () => source.edits ? <a className="btn" href="#/streams">Open editor</a> : <span className="muted small">Not available</span>,
@@ -247,11 +245,6 @@ export function SettingsPage() {
   );
 }
 
-function zones(current: string): string[] {
-  const all = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
-  return all.includes(current) ? all : [current, ...all];
-}
-
 function Reorder<T extends string>({ list, names, onChange }: { list: { id: T; on: boolean }[]; names: Record<T, string>; onChange: (l: { id: T; on: boolean }[]) => void }) {
   const [drag, setDrag] = useState<number | null>(null);
   const move = (from: number, to: number) => {
@@ -288,7 +281,7 @@ function CloudPanel() {
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  if (!source.cloud) return <span className="muted small">Desktop app only</span>;
+  if (!source.cloud) return <span className="muted small">Not available in the demo</span>;
   const c = info.data;
   const when = (ms?: number | null) => (ms ? new Date(ms).toLocaleString() : "never");
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
@@ -337,9 +330,92 @@ function CloudPanel() {
         <button className="btn primary" disabled={busy} onClick={() => run(() => source.cloud!.connectSpotify(), "Finish signing in in your browser, then come back here.")}>
           {c.signedIn ? "Renew Spotify sign-in" : "Connect Spotify"}
         </button>
-        <button className="btn" disabled={busy} onClick={() => run(() => source.cloud!.disconnect(), "Disconnected. Restarting…")}>Disconnect this PC</button>
+        <button className="btn" disabled={busy} onClick={() => run(() => source.cloud!.disconnect(), "Disconnected. Restarting…")}>{source.kind === "web" ? "Disconnect this device" : "Disconnect this PC"}</button>
       </div>
       {msg && <span className="small">{msg}</span>}
+      {source.cloud.createPairingCode && !c.error && <Devices />}
+    </div>
+  );
+}
+
+/** Settings → Data → This device (web app): storage, versions, download, erase. */
+function DevicePanel() {
+  const { source } = useData();
+  const info = useQuery(["device-info"], () => source.device!.info());
+  const [msg, setMsg] = useState<string | null>(null);
+  const i = info.data;
+  const mb = (n: number | null | undefined) => (n == null ? "–" : `${(n / 1e6).toFixed(1)} MB`);
+  return (
+    <div style={{ display: "grid", gap: 6 }}>
+      {i && (
+        <span className="small muted">
+          Library {mb(i.dbBytes)} · site storage {mb(i.usage)} of {mb(i.quota)} · {i.persisted ? "protected from automatic clearing" : "the browser may clear it if space runs low (the server keeps a copy)"} · schema v{i.schemaVersion} · SQLite {i.sqlite} · last sync {i.lastPullAt ? new Date(i.lastPullAt).toLocaleString() : "never"}
+        </span>
+      )}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button className="btn" onClick={() => source.device!.download().catch((e) => setMsg(String(e?.message ?? e)))}>Download database</button>
+        <button className="btn" onClick={async () => {
+          if (!confirm("Erase Trackr's data in this browser? Your sync server keeps everything; connect again to reload it.")) return;
+          await source.device!.erase().catch((e) => setMsg(String(e?.message ?? e)));
+        }}>Erase this device</button>
+      </div>
+      {msg && <span className="small">{msg}</span>}
+    </div>
+  );
+}
+
+/** Settings → Sync server: add a phone or browser by QR code, and remove devices. */
+function Devices() {
+  const { source } = useData();
+  const [nonce, setNonce] = useState(0);
+  const list = useQuery(["devices", nonce], async () => (source.cloud?.devices ? source.cloud.devices() : null));
+  const [pair, setPair] = useState<{ code: string; link: string; qr: string; expires: number } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const make = async () => {
+    setErr(null);
+    try {
+      const { code, expires_at } = await source.cloud!.createPairingCode!();
+      const info = await source.cloud!.info();
+      const link = `${WEB_APP_URL}#pair=${encodeURIComponent(code)}&server=${encodeURIComponent(info.url ?? "")}`;
+      const q = qrcode(0, "M");
+      q.addData(link);
+      q.make();
+      setPair({ code, link, qr: q.createDataURL(5, 4), expires: expires_at });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const d = list.data;
+  return (
+    <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+      <strong className="small">Devices</strong>
+      {d && !d.migrated && <span className="pill warn">Pairing needs the server update (run npm run db:migrate, then npm run deploy, in cloud).</span>}
+      {d?.devices.length ? (
+        <ul style={{ display: "grid", gap: 4 }}>
+          {d.devices.map((x) => (
+            <li key={x.id} className="small" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span>{x.name}{d.me === x.id ? " (this device)" : ""}</span>
+              <span className="muted">{x.revoked_at ? `removed ${new Date(x.revoked_at).toLocaleDateString()}` : `last seen ${new Date(x.last_seen_at).toLocaleDateString()}`}</span>
+              {!x.revoked_at && source.cloud?.revokeDevice && (
+                <button className="btn sm" onClick={async () => {
+                  if (!confirm(`Remove ${x.name}? It stops syncing at once and would need pairing again.`)) return;
+                  try { await source.cloud!.revokeDevice!(x.id); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+                  setNonce((n) => n + 1);
+                }}>Remove</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : d?.migrated ? <span className="small muted">No paired devices yet.</span> : null}
+      <div><button className="btn" onClick={make}>Add a device</button></div>
+      {pair && (
+        <div className="card" style={{ display: "grid", gap: 8, justifyItems: "start", padding: 14 }}>
+          <img src={pair.qr} alt="Pairing QR code" width={180} height={180} style={{ borderRadius: 8, imageRendering: "pixelated" }} />
+          <span className="small">Scan with the phone's camera, or open Trackr there and paste this code. It works once, until {new Date(pair.expires).toLocaleTimeString()}.</span>
+          <code className="small" style={{ userSelect: "all", wordBreak: "break-all" }}>{pair.code}</code>
+        </div>
+      )}
+      {err && <span className="small">{err}</span>}
     </div>
   );
 }

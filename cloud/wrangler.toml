@@ -12,6 +12,9 @@ crons = ["*/15 * * * *"]
 [vars]
 # Your Spotify app's Client ID (not secret). Paste it here before deploying.
 SPOTIFY_CLIENT_ID = "f664116bffb64de6be166307eef10894"
+# Websites allowed to call this server from a browser: the web app on GitHub
+# Pages and the desktop app (Tauri on Windows uses http://tauri.localhost).
+ALLOWED_ORIGINS = "https://vbylambda.github.io,http://tauri.localhost,tauri://localhost,http://localhost:1420"
 
 [[d1_databases]]
 binding = "DB"
@@ -26,3 +29,26 @@ enabled = true
 # Secrets (never in this file):
 #   npx wrangler secret put API_TOKEN   # the password your devices use
 #   npx wrangler secret put TOKEN_KEY   # encrypts the Spotify tokens in D1
+
+# ---------------------------------------------------------------- staging
+# A separate Worker and database for testing changes (and for Claude's test
+# runs) without touching your real data. It has no cron, so it never polls
+# Spotify on its own. One-time setup:
+#   npx wrangler d1 create trackr-sync-staging   -> paste the id below
+#   npm run db:migrate:staging
+#   npm run deploy:staging
+#   npx wrangler secret put API_TOKEN --env staging   (a DIFFERENT value from the real one)
+#   npx wrangler secret put TOKEN_KEY --env staging
+[env.staging]
+name = "trackr-sync-staging"
+triggers = { crons = [] }
+
+[env.staging.vars]
+SPOTIFY_CLIENT_ID = "f664116bffb64de6be166307eef10894"
+ALLOWED_ORIGINS = "https://vbylambda.github.io,http://tauri.localhost,tauri://localhost,http://localhost:5173"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "trackr-sync-staging"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

@@ -60,6 +60,43 @@ export interface ImportResult {
 
 export class ExportFormatError extends Error {}
 
+/** The only fields Trackr reads from an export row; everything else is dropped before upload. */
+const KEPT_EXPORT_FIELDS: readonly (keyof ExtendedHistoryRow)[] = [
+  "ts", "platform", "ms_played", "conn_country",
+  "master_metadata_track_name", "master_metadata_album_artist_name", "master_metadata_album_album_name", "spotify_track_uri",
+  "episode_name", "episode_show_name", "spotify_episode_uri", "audiobook_title", "audiobook_uri", "audiobook_chapter_uri",
+  "reason_start", "reason_end", "shuffle", "skipped", "offline", "incognito_mode",
+];
+
+/**
+ * Returns the export file's text with every field Trackr doesn't use removed,
+ * notably Spotify's per-play IP address (`ip_addr`, older `ip_addr_decrypted`)
+ * and user agent. Used before a file leaves the device. Deterministic: the
+ * same input always gives the same text, so the server still stores one copy
+ * per file whichever device uploads it. Text that isn't a JSON array is
+ * returned unchanged (the importer reports it).
+ */
+export function stripExportText(text: string): string {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  if (!Array.isArray(data)) return text;
+  const rows = data.map((r) => {
+    const out: Record<string, unknown> = {};
+    if (r && typeof r === "object") for (const k of KEPT_EXPORT_FIELDS) if (k in r) out[k] = (r as Record<string, unknown>)[k];
+    return out;
+  });
+  return JSON.stringify(rows);
+}
+
+/** True when export text still carries fields that should not leave the device. */
+export function exportTextHasPrivateFields(text: string): boolean {
+  return /"(ip_addr|ip_addr_decrypted|user_agent_decrypted|user_agent)"\s*:/.test(text);
+}
+
 const AUDIO_FILE = /Streaming_History_Audio_.*\.json$/i;
 const VIDEO_FILE = /Streaming_History_Video_.*\.json$/i;
 const LEGACY_FILE = /^StreamingHistory(_music|_podcast)?_?\d*\.json$/i;
