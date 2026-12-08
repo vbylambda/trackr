@@ -33,5 +33,12 @@ Get-Process trackr -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 1
 Start-Process $setup.FullName -ArgumentList "/S" -Wait
 Get-ChildItem $target -Recurse -Include "trackr.exe", "Trackr_*-setup.exe" | Remove-Item -Force
+
+# Windows caches each exe's icon by path, so a reinstall to the same place
+# can keep showing an older icon in Start, Search and the taskbar. Ask the
+# shell to rebuild its icon cache (no restart or sign-out needed).
+$ie4uinit = Join-Path $env:WINDIR "System32\ie4uinit.exe"
+if (Test-Path $ie4uinit) { & $ie4uinit -show }
+
 Start-Process (Join-Path $env:LOCALAPPDATA "Trackr\trackr.exe")
 Write-Host "Trackr installed and started."
