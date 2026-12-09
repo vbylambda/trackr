@@ -121,10 +121,16 @@ export async function createWebSource(opts: { file?: string; settings?: Partial<
   const call = (m: Parameters<WorkerApi["edits"]>[0]) => async (...args: unknown[]) => {
     const r = (await api.edits(m, args)) as never;
     // Send the change to the server (and so to other devices) soon.
-    if (opened.connected && m !== "list") void syncNow().catch(() => {});
+    if (opened.connected && !READS.has(m)) void syncNow().catch(() => {});
     return r;
   };
-  const edits: EditsApi = { deletePlays: call("deletePlays"), editPlay: call("editPlay"), undo: call("undo"), list: call("list"), revert: call("revert"), syncs: true };
+  const READS = new Set<string>(["list", "duplicates", "merges", "searchMergeable"]);
+  const edits: EditsApi = {
+    deletePlays: call("deletePlays"), editPlay: call("editPlay"), undo: call("undo"), list: call("list"), revert: call("revert"),
+    duplicates: call("duplicates"), merge: call("merge"), keepApart: call("keepApart"), undoMerge: call("undoMerge"),
+    merges: call("merges"), unmerge: call("unmerge"), clearKeptApart: call("clearKeptApart"), searchMergeable: call("searchMergeable"),
+    syncs: true,
+  };
 
   const reload = () => location.reload();
 

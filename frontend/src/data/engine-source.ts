@@ -1,6 +1,8 @@
 import { StatsEngine } from "@core/stats/engine";
 import type { DbAdapter } from "@core/db/adapter";
 import { deletePlays, editPlay, listEdits, revertEdit, undoEdits } from "@core/edits/edits";
+import { clearKeptApart, keepApart, listMerges, mergeItems, searchMergeable, undoMerges, unmerge } from "@core/edits/merges";
+import { findDuplicates } from "@core/edits/duplicates";
 import type {
   AlbumDetail,
   ArtistDetail,
@@ -116,6 +118,14 @@ export function makeEditsApi(db: DbAdapter, timeZone: () => string, after: () =>
     undo: (token) => done(undoEdits(db, token, { timeZone: timeZone() })),
     list: () => listEdits(db),
     revert: (uid) => done(revertEdit(db, uid, { timeZone: timeZone() })),
+    duplicates: (kinds) => findDuplicates(db, { kinds }),
+    merge: (target, sources, reason) => done(mergeItems(db, target, sources, { reason })),
+    keepApart: (items) => done(keepApart(db, items)),
+    undoMerge: (token) => done(undoMerges(db, token)),
+    merges: () => listMerges(db),
+    unmerge: (uid) => done(unmerge(db, uid)),
+    clearKeptApart: () => done(clearKeptApart(db)),
+    searchMergeable: (kind, q, artistName) => searchMergeable(db, kind, q, { artistName }),
     syncNote,
     syncs,
   };

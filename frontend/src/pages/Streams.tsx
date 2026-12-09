@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Header } from "../components/Shell";
-import { Art, Card, Empty, SkeletonRows } from "../components/ui";
+import { Art, Card, Empty, Modal, Segmented, SkeletonRows } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { useData, useQuery } from "../state/data";
 import { useRoute, useSetQuery } from "../state/router";
@@ -8,6 +8,7 @@ import { useSettings } from "../state/settings";
 import { useFmt } from "../lib/format";
 import { LocalTimeConverter } from "@core/util/time";
 import type { EditListItem, PlayRow, UndoToken } from "../data/types";
+import { Duplicates, MergeHistory, type ShowToast } from "./Duplicates";
 
 const PAGE = 100;
 
@@ -27,10 +28,11 @@ const localParts = (tsLocal: number) => {
 };
 
 /**
- * Stream editor: find streams, edit one (track, time, length) or delete
- * one or many. Every change asks first where it matters, can be undone
- * from a toast for 10 seconds, and can be reverted later from
- * "Edited & deleted". Changes go to every device via the sync server.
+ * "Edit library": the stream editor (find streams, edit one, delete one or
+ * many), duplicate merging (Duplicates.tsx) and the history of both. Every
+ * change asks first where it matters, can be undone from a toast for 10
+ * seconds, and can be reverted later from History. Changes go to every
+ * device via the sync server.
  */
 export function Streams() {
   const route = useRoute();
@@ -39,7 +41,8 @@ export function Streams() {
   const { settings } = useSettings();
   const fmt = useFmt();
   const edits = source.edits;
-  const view = route.query.get("view") === "edited" ? "edited" : "all";
+  const v = route.query.get("view");
+  const view = v === "edited" || v === "history" ? "history" : v === "dupes" ? "dupes" : "all";
   const trackKey = route.query.get("track") ?? undefined;
   const [q, setQ] = useState(route.query.get("q") ?? "");
   const [from, setFrom] = useState("");
@@ -49,7 +52,7 @@ export function Streams() {
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [confirm, setConfirm] = useState<{ ids: number[]; label: string } | null>(null);
   const [editing, setEditing] = useState<PlayRow | null>(null);
-  const [toast, setToast] = useState<{ msg: string; token: UndoToken | null; id: number } | null>(null);
+  const [toast, setToast] = useState<{ msg: string; undo: (() => Promise<void>) | null; id: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const note = useQuery(["editsNote"], async () => (edits?.syncNote ? edits.syncNote() : null));
 
@@ -78,7 +81,7 @@ export function Streams() {
     setDone(r.length < PAGE);
   };
 
-  const showToast = useCallback((msg: string, token: UndoToken | null) => setToast({ msg, token, id: Date.now() }), []);
+  const showToast: ShowToast = useCallback((msg, undo) => setToast({ msg, undo: undo ?? null, id: Date.now() }), []);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast((cur) => (cur?.id === toast.id ? null : cur)), 10_000);
@@ -91,7 +94,7 @@ export function Streams() {
     try {
       const r = await edits.deletePlays(ids);
       setSel(new Set());
-      showToast(`Deleted ${r.deleted} ${r.deleted === 1 ? "stream" : "streams"}`, r);
+      showToast(`Deleted ${r.deleted} ${r.deleted === 1 ? "stream" : "streams"}`, () => edits.undo(r));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -101,12 +104,12 @@ export function Streams() {
     else setConfirm({ ids, label });
   };
   const undo = async () => {
-    if (!toast?.token || !edits) return;
-    const t = toast.token;
+    if (!toast?.undo) return;
+    const u = toast.undo;
     setToast(null);
     try {
-      await edits.undo(t);
-      showToast("Undone", null);
+      await u();
+      showToast("Undone");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -124,18 +127,19 @@ export function Streams() {
   const allOn = !!rows?.length && rows.every((r) => sel.has(r.playId));
   return (
     <>
-      <Header back title="Edit streams" sub={trackKey && rows?.[0] ? `${rows[0].name} · ${rows[0].artistName}` : "Fix or remove streams. Changes reach all your devices."} showControls={false} />
+      <Header back title="Edit library" sub={view === "all" && trackKey && rows?.[0] ? `${rows[0].name} · ${rows[0].artistName}` : "Fix, remove or merge. Changes reach all your devices and can be undone."} showControls={false} />
       <div className="page">
         <div className="subnav">
           <div className="tabs" role="tablist">
-            <button role="tab" aria-selected={view === "all"} className={view === "all" ? "on" : ""} onClick={() => setQuery({ view: undefined })}>All streams</button>
-            <button role="tab" aria-selected={view === "edited"} className={view === "edited" ? "on" : ""} onClick={() => setQuery({ view: "edited" })}>Edited & deleted</button>
+            <button role="tab" aria-selected={view === "all"} className={view === "all" ? "on" : ""} onClick={() => setQuery({ view: undefined })}>Streams</button>
+            <button role="tab" aria-selected={view === "dupes"} className={view === "dupes" ? "on" : ""} onClick={() => setQuery({ view: "dupes", track: undefined })}>Duplicates</button>
+            <button role="tab" aria-selected={view === "history"} className={view === "history" ? "on" : ""} onClick={() => setQuery({ view: "history", track: undefined })}>History</button>
           </div>
         </div>
         {note.data && <p className="pill warn note-pill"><Icon name="info" size={14} /> {note.data}</p>}
         {error && <p className="pill warn note-pill" role="alert"><Icon name="info" size={14} /> {error}</p>}
 
-        {view === "edited" ? <EditedList onReverted={(m) => showToast(m, null)} onError={setError} /> : (
+        {view === "dupes" ? <Duplicates showToast={showToast} onError={setError} /> : view === "history" ? <History onReverted={(m) => showToast(m)} onError={setError} /> : (
           <Card pad={false} className="streams-card">
             <div className="streams-bar">
               <div className="search-in grow"><Icon name="search" size={15} /><input placeholder="Search track, artist or album" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search streams" /></div>
@@ -201,32 +205,16 @@ export function Streams() {
           </div>
         </Modal>
       )}
-      {editing && <EditDialog play={editing} onClose={() => setEditing(null)} onSaved={(t) => { setEditing(null); if (t) showToast("Stream updated", t); }} />}
+      {editing && <EditDialog play={editing} onClose={() => setEditing(null)} onSaved={(t) => { setEditing(null); if (t) showToast("Stream updated", () => edits.undo(t)); }} />}
       {toast && (
         <div className="toast glass-pop" role="status">
-          <Icon name={toast.token ? "check" : "info"} size={16} />
+          <Icon name={toast.undo ? "check" : "info"} size={16} />
           <span>{toast.msg}</span>
-          {toast.token && <button className="btn sm" onClick={undo}><Icon name="undo" size={14} /> Undo</button>}
+          {toast.undo && <button className="btn sm" onClick={undo}><Icon name="undo" size={14} /> Undo</button>}
           <button className="icon-btn sm" onClick={() => setToast(null)} aria-label="Dismiss"><Icon name="x" size={14} /></button>
         </div>
       )}
     </>
-  );
-}
-
-function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [onClose]);
-  return (
-    <div className="modal-back" onClick={onClose}>
-      <div className="dialog glass-pop" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
-        <h2>{title}</h2>
-        {children}
-      </div>
-    </div>
   );
 }
 
@@ -326,6 +314,22 @@ function EditDialog({ play, onClose, onSaved }: { play: PlayRow; onClose: () => 
         <button className="btn primary" disabled={!changed || !valid || busy} onClick={save}>Save</button>
       </div>
     </Modal>
+  );
+}
+
+/** History: edited and deleted streams, and merged duplicates, each restorable. */
+function History({ onReverted, onError }: { onReverted: (msg: string) => void; onError: (e: string) => void }) {
+  const route = useRoute();
+  const setQuery = useSetQuery();
+  const what = route.query.get("h") === "merges" ? "merges" : "streams";
+  return (
+    <>
+      <div className="hist-switch">
+        <Segmented size="sm" label="Show" value={what} onChange={(v) => setQuery({ h: v === "streams" ? undefined : v })}
+          options={[{ value: "streams", label: "Edited & deleted streams" }, { value: "merges", label: "Merged duplicates" }]} />
+      </div>
+      {what === "merges" ? <MergeHistory onDone={onReverted} onError={onError} /> : <EditedList onReverted={onReverted} onError={onError} />}
+    </>
   );
 }
 

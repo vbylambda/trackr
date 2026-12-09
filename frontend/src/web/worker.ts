@@ -27,6 +27,10 @@ declare const self: DedicatedWorkerGlobalScope;
 let db: SqliteWasmAdapter | null = null;
 let stats: EngineStats | null = null;
 let edits: EditsApi | null = null;
+
+export type EditMethod =
+  | "deletePlays" | "editPlay" | "undo" | "list" | "revert"
+  | "duplicates" | "merge" | "keepApart" | "undoMerge" | "merges" | "unmerge" | "clearKeptApart" | "searchMergeable";
 let lastRev = -1;
 let cloud: CloudClient | null = null;
 let creds: Credentials | null = null;
@@ -165,8 +169,8 @@ const api = {
     return api.importFiles(files);
   },
 
-  /** Any EditsApi method, by name (list, deletePlays, editPlay, undo, revert). */
-  async edits(method: "deletePlays" | "editPlay" | "undo" | "list" | "revert", args: unknown[]) {
+  /** Any EditsApi method, by name (stream edits and merging duplicates). */
+  async edits(method: EditMethod, args: unknown[]) {
     const e = need(edits) as unknown as Record<string, (...a: unknown[]) => unknown>;
     return e[method]!(...args);
   },

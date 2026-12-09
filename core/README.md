@@ -54,6 +54,12 @@ Deletes and edits are stored as records in `play_edits` (migration v2), keyed by
 
 The settings are the minimum play length (30 s by default), whether to include API plays with an estimated length, and whether to include private-session plays.
 
+
+## Merging duplicates (`src/edits/merges.ts`, `src/edits/duplicates.ts`)
+
+A merge is a rule in `merges` (migration v4), never a rewrite of plays, so dedup, re-imports and stream edits are unaffected. Artist rules map `lower(original artist)` to a kept name, album rules map `lower(album)` within one artist, and track rules map a merged-away `track_key` to the kept one. `APPLY_MERGES` (part of `APPLY_EDITS`, so it runs wherever plays or tracks can arrive) folds the rules into `tracks`: `name`/`artist_name`/`album_name` become the values stats show, `src_*` keep the originals, and a merged-away track gets `canon_key` plus the kept track's names. Per-track stats group by `coalesce(canon_key, track_key)`; artist and album stats need no change. With nothing to do it writes nothing (about 0.5 ms on 20k tracks). Rules are kept flat (merging B into C re-points rules that pointed at B). "Apart" records remember suggestions the user rejected. Records travel through `/v1/edits` with `m-` uids, so the server needed no change; older apps ignore them.
+
+`findDuplicates` suggests merges without changing anything: tracks by ISRC, or by artist plus title with version tags stripped ("- Remastered 2011", "(Deluxe Edition)", "(feat. X)") and lengths compared; albums by edition tags plus songs in common; artists by Spotify id, spelling (accents, "&", "The") and near spellings backed by shared songs. Live, remix, acoustic, demo, re-recording and similar tags never produce a "likely" suggestion; they are offered one pair at a time as "check".
 ## Storage safety
 
 The goal is that no crash, power cut or bug in this app can leave the database corrupted or half-updated. Here is what does that, and what each part has been tested against.

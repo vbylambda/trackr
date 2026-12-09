@@ -1,6 +1,7 @@
 import { BUMP_DATA_REV, type DbAdapter, type SqlValue, type Stmt } from "../db/adapter.js";
 import { DEFAULT_DEDUP_TOLERANCE_MS } from "../importer/dedup.js";
 import { LocalTimeConverter } from "../util/time.js";
+import { APPLY_MERGES, isMergeUid, markMergesUploadedStmts, pendingMergeUploads, remoteMergeStmts } from "./merges.js";
 
 /**
  * Manual stream edits and deletions.
@@ -90,10 +91,11 @@ const TARGETS = `
 const IS_EDITED_ROW = "p.track_key = e.new_track_key AND p.ts = e.new_ts AND p.source = e.source";
 
 /**
- * Re-applies every edit record. Static SQL with no parameters; append it to
- * any transaction that may (re)insert plays, before BUMP_DATA_REV.
+ * Re-applies every edit record, then every merge (merges.ts). Static SQL
+ * with no parameters; append it to any transaction that may (re)insert
+ * plays or tracks, before BUMP_DATA_REV.
  */
-export const APPLY_EDITS: readonly Stmt[] = [
+const APPLY_PLAY_EDITS: readonly Stmt[] = [
   // 1. Tracks an edit points at may be unknown on this device.
   {
     sql: `INSERT INTO tracks(track_key, name, artist_name, album_name)
@@ -139,6 +141,8 @@ export const APPLY_EDITS: readonly Stmt[] = [
              WHERE e.kind = 'edit' AND p.ms_played <> e.new_ms_played)`,
   },
 ];
+
+export const APPLY_EDITS: readonly Stmt[] = [...APPLY_PLAY_EDITS, ...APPLY_MERGES];
 
 // ---------------------------------------------------------------- reading
 
@@ -421,14 +425,20 @@ export async function pendingEditUploads(db: DbAdapter, limit = 100): Promise<{ 
     versions.set(r.uid, r.updated_at);
     items.push({ uid: r.uid, revoked: false, body: JSON.stringify(body) });
   }
+  // Merged duplicates travel the same way (merges.ts).
+  const merges = await pendingMergeUploads(db, limit - items.length);
+  for (const [k, v] of merges.versions) versions.set(k, v);
+  items.push(...merges.items);
   return { items, versions };
 }
 
 /** Marks uploaded items as synced, unless they changed again meanwhile. */
 export async function markEditsUploaded(db: DbAdapter, items: readonly EditWire[], versions: Map<string, number>): Promise<void> {
   const stmts: Stmt[] = [];
+  stmts.push(...markMergesUploadedStmts(items.filter((it) => isMergeUid(it.uid)), versions));
   for (const it of items) {
     if (it.revoked) stmts.push({ sql: "DELETE FROM play_edit_revocations WHERE uid = ?", params: [it.uid] });
+    else if (isMergeUid(it.uid)) continue;
     else stmts.push({ sql: "UPDATE play_edits SET pending = 0 WHERE uid = ? AND updated_at = ?", params: [it.uid, versions.get(it.uid) ?? -1] });
   }
   if (stmts.length) await db.transaction(stmts);
@@ -457,7 +467,9 @@ export async function remoteEditStmts(db: DbAdapter, items: readonly EditWire[])
     if (!local.has(uid)) local.set(uid, await getEdit(db, uid));
     return local.get(uid)!;
   };
+  stmts.push(...(await remoteMergeStmts(db, items.filter((it) => isMergeUid(it.uid)))));
   for (const it of items) {
+    if (isMergeUid(it.uid)) continue;
     const mine = await cur(it.uid);
     if (it.revoked) {
       if (!mine) continue;
@@ -479,6 +491,6 @@ export async function remoteEditStmts(db: DbAdapter, items: readonly EditWire[])
 
 /** Applies every record again (e.g. after a timezone recompute or at start-up). Idempotent. */
 export async function reapplyEdits(db: DbAdapter): Promise<void> {
-  const [r] = await db.select<{ n: number }>("SELECT COUNT(*) AS n FROM play_edits");
+  const [r] = await db.select<{ n: number }>("SELECT (SELECT COUNT(*) FROM play_edits) + (SELECT COUNT(*) FROM merges) AS n");
   if (r?.n) await db.transaction([...APPLY_EDITS, BUMP_DATA_REV]);
 }

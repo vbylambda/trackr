@@ -165,7 +165,7 @@ export function SettingsPage() {
         },
         ...(source.device ? [{ label: "This device", keys: "storage diagnostics download erase reset browser", full: true, render: () => <DevicePanel /> }] : []),
         {
-          label: "Edit streams", desc: "Fix the track, time or length of a stream, or delete streams (for example when someone else used your account). Every change can be undone.", keys: "delete remove fix edit plays history",
+          label: "Edit library", desc: "Fix the track, time or length of a stream, delete streams (for example when someone else used your account), and merge duplicate tracks, albums and artists. Every change can be undone.", keys: "delete remove fix edit plays history merge duplicates remaster deluxe",
           render: () => source.edits ? <a className="btn" href="#/streams">Open editor</a> : <span className="muted small">Not available</span>,
         },
         {

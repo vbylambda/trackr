@@ -5,7 +5,7 @@ import { RankList, links, type RankItem } from "../components/RankList";
 import { HistoryChart } from "../charts/charts";
 import { useData, useQuery } from "../state/data";
 import { useSettings } from "../state/settings";
-import { useRoute } from "../state/router";
+import { href, useRoute } from "../state/router";
 import { useFmt } from "../lib/format";
 import { autoGranularity, daysBetween, densify, isoDate, periodLabel } from "../lib/period";
 import type { Bucket, Granularity, RankBy } from "../data/types";
@@ -25,6 +25,9 @@ function Hero({ image, name, artName, round, kicker, children }: { image: string
     </div>
   );
 }
+
+/** Opens Edit library → Duplicates with the merge sheet set to keep this item. */
+const mergeLink = (q: Record<string, string>) => href(["streams"], { view: "dupes", ...q });
 
 const PER: Record<Granularity, string> = { day: "Per day", week: "Per week", month: "Per month", year: "Per year" };
 
@@ -84,6 +87,7 @@ export function ArtistPage() {
       <div className="page">
         <Hero image={a?.imageUrl} name={name} round kicker="Artist">
           {a && a.genres.length > 0 && <div className="genres">{a.genres.map((g) => <span key={g} className="pill">{g}</span>)}</div>}
+          {source.edits && <div className="hero-links"><a href={mergeLink({ mk: "artist", mt: name, mn: name })}>Merge duplicates</a></div>}
         </Hero>
         <div className="stat-tiles detail-tiles">
           {a ? <>
@@ -121,6 +125,7 @@ export function TrackPage() {
             {t.albumName && <><span>·</span><a href={links.album(t.artistName, t.albumName, period)}>{t.albumName}</a></>}
             {t.durationMs ? <><span>·</span><span className="num">{fmt.mmss(t.durationMs)}</span></> : null}
             {source.edits && <><span>·</span><a href={`#/streams?track=${encodeURIComponent(key)}`}>Edit streams</a></>}
+            {source.edits && <><span>·</span><a href={mergeLink({ mk: "track", mt: t.trackKey, mn: t.name, ms: t.artistName })}>Merge duplicates</a></>}
           </div>}
         </Hero>
         <div className="stat-tiles detail-tiles">
@@ -153,7 +158,9 @@ export function AlbumPage() {
       <Header back title={album} sub={`Album · ${periodLabel(period)}`} period={period} by={by} />
       <div className="page">
         <Hero image={a?.imageUrl} name={album} kicker="Album">
-          <div className="hero-links"><a href={links.artist(artist, period)}>{artist}</a></div>
+          <div className="hero-links"><a href={links.artist(artist, period)}>{artist}</a>
+            {source.edits && <><span>·</span><a href={mergeLink({ mk: "album", mt: album, ma: artist, mn: album, ms: artist })}>Merge duplicates</a></>}
+          </div>
         </Hero>
         <div className="stat-tiles detail-tiles">
           {a ? <>

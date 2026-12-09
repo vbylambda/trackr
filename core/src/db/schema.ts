@@ -187,6 +187,37 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
        PRIMARY KEY (kind, id)
      ) WITHOUT ROWID`,
   ],
+  // v4: merged duplicates (see edits/merges.ts). tracks.name/artist_name/
+  // album_name become the values stats show (after merges); src_* keep what
+  // Spotify or the export said, so a merge can always be undone. canon_key
+  // points a merged-away track at the track it now counts as.
+  [
+    `ALTER TABLE tracks ADD COLUMN src_name TEXT`,
+    `ALTER TABLE tracks ADD COLUMN src_artist TEXT`,
+    `ALTER TABLE tracks ADD COLUMN src_album TEXT`,
+    `ALTER TABLE tracks ADD COLUMN canon_key TEXT`,
+    `ALTER TABLE tracks ADD COLUMN merged INTEGER NOT NULL DEFAULT 0`,
+    `UPDATE tracks SET src_name = name, src_artist = artist_name, src_album = album_name`,
+    `CREATE INDEX IF NOT EXISTS tracks_src_artist ON tracks(src_artist COLLATE NOCASE)`,
+    `CREATE INDEX IF NOT EXISTS tracks_merged ON tracks(merged) WHERE merged = 1`,
+    `CREATE INDEX IF NOT EXISTS tracks_canon ON tracks(canon_key) WHERE canon_key IS NOT NULL`,
+    `CREATE TABLE IF NOT EXISTS merges (
+       uid        TEXT PRIMARY KEY,
+       kind       TEXT NOT NULL CHECK (kind IN ('track','artist','album')),
+       op         TEXT NOT NULL CHECK (op IN ('merge','apart')),
+       scope      TEXT NOT NULL DEFAULT '',
+       from_key   TEXT NOT NULL,
+       to_key     TEXT NOT NULL,
+       label      TEXT,
+       reason     TEXT,
+       created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL,
+       pending    INTEGER NOT NULL DEFAULT 1
+     )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS merges_from ON merges(kind, scope, from_key) WHERE op = 'merge'`,
+    `CREATE INDEX IF NOT EXISTS merges_to ON merges(kind, to_key)`,
+    `CREATE INDEX IF NOT EXISTS merges_pending ON merges(pending) WHERE pending = 1`,
+  ],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
