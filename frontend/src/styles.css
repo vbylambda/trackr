@@ -844,3 +844,68 @@ input[type="range"] { width: 180px; accent-color: var(--accent); }
 
 /* ---------------------------------------------- desktop update offer */
 .update-bar { position: fixed; z-index: 60; top: 44px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 12px; border: 1px solid var(--glass-line); color: var(--text); font-size: 0.88rem; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); animation: toast-in 200ms var(--ease); }
+
+/* ================================================================ duplicates and merging (Dec 9, 2026) */
+.dupes { display: grid; gap: 14px; }
+.dup-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.seg-n { margin-left: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: rgba(255, 255, 255, 0.1); color: var(--text); font-size: 0.7rem; display: inline-grid; place-items: center; }
+.dup-intro { max-width: 760px; line-height: 1.5; }
+.dup-sec { display: grid; gap: 10px; }
+.dup-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dup-sec-h h3 { font-size: 0.98rem; font-weight: 650; display: inline-flex; gap: 8px; align-items: baseline; }
+.dup-list { display: grid; gap: 10px; }
+.dup { border-radius: var(--r-lg, 16px); background: rgba(255, 255, 255, 0.035); border: 1px solid var(--line); overflow: hidden; }
+.dup.check { border-style: dashed; }
+.dup-items { display: grid; }
+.dup-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; min-height: 60px; border-top: 1px solid rgba(255, 255, 255, 0.04); transition: opacity var(--t); }
+.dup-row:first-child { border-top: 0; }
+.dup-row.keep { background: rgb(var(--accent-rgb) / 0.08); }
+.dup-row.off { opacity: 0.5; }
+.dup-row .rank-name a { color: inherit; }
+.dup-row .rank-name a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.dup-ctl { display: grid; place-items: center; width: 44px; flex: none; }
+.keep-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: #fff; background: rgb(var(--accent-rgb) / 0.28); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.55); }
+.tag.var { background: rgba(251, 191, 36, 0.16); color: #fff; box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.4); }
+.dup-keep { flex: none; padding: 6px 4px; }
+.dup-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); background: rgba(0, 0, 0, 0.12); }
+.dup-why { display: inline-flex; align-items: flex-start; gap: 6px; color: var(--muted); font-size: 0.8rem; line-height: 1.4; min-width: 0; flex: 1 1 260px; }
+.dup-why svg { flex: none; margin-top: 2px; }
+.dup-act { display: flex; gap: 8px; margin-left: auto; }
+.hist-switch { display: flex; margin-bottom: 2px; overflow-x: auto; scrollbar-width: none; }
+.dialog.wide { width: min(600px, 100%); max-height: calc(100vh - 14vh - 16px); overflow: auto; }
+.merge-step { display: grid; gap: 8px; }
+.merge-chosen { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); color: var(--text); font-size: 0.92rem; }
+.merge-chosen.keep { background: rgb(var(--accent-rgb) / 0.12); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.35); }
+.merge-chosen .rank-t { flex: 1; }
+.merge-picked { display: grid; gap: 6px; }
+.merge-pick ul { max-height: 240px; }
+.merge-hist { display: grid; }
+.merge-hist > li { padding: 12px var(--pad); border-top: 1px solid rgba(255, 255, 255, 0.04); display: grid; gap: 6px; }
+.merge-hist > li:first-child { border-top: 0; }
+.merge-hist-to { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.merge-hist-to .tag { margin: 0; }
+.merge-hist-to a.rank-name { color: var(--text); font-weight: 600; }
+.merge-hist-to a.rank-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.merge-hist ul { display: grid; gap: 2px; padding-left: 10px; border-left: 2px solid rgb(var(--accent-rgb) / 0.35); margin-left: 6px; }
+.merge-hist ul li { display: flex; align-items: center; gap: 10px; padding: 4px 0 4px 8px; color: var(--muted); }
+.merge-hist ul li .rank-t { flex: 1; }
+.merge-apart { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px var(--pad); border-top: 1px solid var(--line); }
+@media (max-width: 699px) {
+  .dup-tools .seg { width: 100%; }
+  .dup-tools .seg button { flex: 1; }
+  .dup-tools > .btn { width: 100%; justify-content: center; }
+  .dup-row { padding: 10px 12px; gap: 10px; flex-wrap: wrap; }
+  .dup-row .rank-t { flex: 1 1 0; min-width: 0; }
+  .dup-ctl { width: 36px; }
+  .dup-keep { flex-basis: 100%; text-align: left; margin-left: 46px; padding: 6px 0 0; min-height: 32px; }
+  .dup-row { row-gap: 0; }
+  .dup-row .rank-name, .dup-row .rank-sub, .merge-hist .rank-name, .merge-hist .rank-sub, .merge-chosen .rank-name, .merge-chosen .rank-sub { white-space: normal; overflow-wrap: anywhere; }
+  .dup-act { width: 100%; }
+  .dup-act .btn { flex: 1; justify-content: center; height: 40px; }
+  .merge-hist ul li { flex-wrap: wrap; }
+  .merge-hist ul li .btn { margin-left: 22px; }
+  .dialog.wide { max-height: calc(100vh - 32px - env(safe-area-inset-top)); }
+}
+.merge-hist ul li .rank-name { color: var(--text); }
+/* A dialog's own buttons matter more than an earlier toast. */
+body:has(.modal-back) .toast { visibility: hidden; }

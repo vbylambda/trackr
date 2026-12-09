@@ -37,6 +37,7 @@ const P: Record<string, string> = {
   edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
   undo: "M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
   history: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2",
+  merge: "M6 3v4a6 6 0 0 0 6 6 6 6 0 0 0 6-6V3M12 13v8M8.5 17.5 12 21l3.5-3.5",
 };
 
 export function Icon({ name, size = 18, fill = false, className }: { name: keyof typeof P | string; size?: number; fill?: boolean; className?: string }) {

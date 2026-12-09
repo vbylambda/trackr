@@ -6,7 +6,7 @@ import { LocalTimeConverter } from "@core/util/time";
 import { BUMP_DATA_REV, type Stmt } from "@core/db/adapter";
 import { SqlJsAdapter } from "./sqljs-adapter";
 import { EngineStats, makeEditsApi } from "./engine-source";
-import { buildLibrary, generateHistory, coverArt, artistArt, rng, type SynthArtist, type SynthTrack } from "./synth";
+import { addDemoDuplicates, buildLibrary, generateHistory, coverArt, artistArt, rng, type SynthArtist, type SynthTrack } from "./synth";
 import type { DataSource, NowPlaying, NowPlayingSource, StatsSettings } from "./types";
 
 /**
@@ -26,6 +26,7 @@ export async function createDemoSource(opts: { onProgress?: (msg: string) => voi
   const lib = buildLibrary();
   const now = Date.now();
   const rows = generateHistory(lib, now - 20 * 60_000, 3 * 365 + 40);
+  addDemoDuplicates(rows, lib);
   // Split by year like the real export does.
   const byYear = new Map<string, typeof rows>();
   for (const r of rows) {

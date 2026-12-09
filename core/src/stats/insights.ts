@@ -52,10 +52,13 @@ export interface PlayLogData {
 
 /** Loads counted plays (per the engine's filter) into a PlayLog. */
 export async function loadPlayLog(db: DbAdapter, filterSql: string, filterParams: SqlValue[]): Promise<PlayLogData> {
-  const trackRows = await db.select<{ id: number; k: string; n: string; a: string; al: string | null; img: string | null }>(
-    `SELECT t.rowid AS id, t.track_key AS k, t.name AS n, t.artist_name AS a, t.album_name AS al, alb.image_small AS img
-       FROM tracks t LEFT JOIN albums alb ON alb.album_id = t.album_id`,
+  // Merged-away tracks (canon_key set, see edits/merges.ts) come last and share the kept track's entry.
+  const trackRows = await db.select<{ id: number; k: string; n: string; a: string; al: string | null; img: string | null; c: string | null }>(
+    `SELECT t.rowid AS id, t.track_key AS k, t.name AS n, t.artist_name AS a, t.album_name AS al, alb.image_small AS img, t.canon_key AS c
+       FROM tracks t LEFT JOIN albums alb ON alb.album_id = t.album_id
+      ORDER BY t.canon_key IS NOT NULL`,
   );
+  const keyToIdx = new Map<string, number>();
   const artistImgs = await db.select<{ name: string; img: string }>(
     "SELECT name, image_small AS img FROM artists WHERE image_small IS NOT NULL",
   );
@@ -65,6 +68,11 @@ export async function loadPlayLog(db: DbAdapter, filterSql: string, filterParams
   const albumIdx = new Map<string, number>();
   const data: PlayLogData = { ts: new Float64Array(0), ms: new Int32Array(0), track: new Int32Array(0), tracks: [], artists: [], albums: [] };
   for (const r of trackRows) {
+    const kept = r.c === null ? undefined : keyToIdx.get(r.c);
+    if (kept !== undefined) {
+      rowToIdx.set(r.id, kept);
+      continue;
+    }
     const ak = r.a.toLowerCase();
     let ai = artistIdx.get(ak);
     if (ai === undefined) {
@@ -86,6 +94,7 @@ export async function loadPlayLog(db: DbAdapter, filterSql: string, filterParams
       }
     }
     rowToIdx.set(r.id, data.tracks.length);
+    keyToIdx.set(r.k, data.tracks.length);
     data.tracks.push({ key: r.k, name: r.n, artist: ai, album: bi, image: r.img });
   }
 

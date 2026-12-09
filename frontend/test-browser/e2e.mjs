@@ -98,11 +98,16 @@ try {
 
   const [{ play_id: victim }] = await page.evaluate(() => window.__trackr.worker.query("SELECT play_id FROM plays ORDER BY ts DESC LIMIT 1"));
   await page.evaluate((id) => window.__trackr.source.edits.deletePlays([id]), victim);
+  // A merge (two artists into one) travels the same way as stream edits.
+  const artistsBefore = await page2.evaluate(() => window.__trackr.source.stats.topArtists({}, "plays", 5000).then((a) => a.length));
+  const [keepA, dropA] = await page.evaluate(() => window.__trackr.source.stats.topArtists({}, "plays", 2).then((a) => a.map((x) => x.name)));
+  await page.evaluate(([k, d]) => window.__trackr.source.edits.merge({ kind: "artist", name: k }, [{ kind: "artist", name: d }]), [keepA, dropA]);
   await page.evaluate(() => window.__settings.patch({ notableArtist: 77, accent: "#3b82f6", fontScale: 120 }));
   await page.waitForTimeout(2500); // settings are sent after a 1.5 s pause
   await page.evaluate(() => window.__trackr.syncNow());
   await page2.evaluate(() => window.__trackr.syncNow());
   const editSynced = await page2.waitForFunction(async (n) => (await window.__trackr.source.stats.totals({})).plays === n - 1, webTotals.plays, { timeout: 30_000 }).then(() => true, () => false);
+  const mergeSynced = await page2.waitForFunction(async (n) => (await window.__trackr.source.stats.topArtists({}, "plays", 5000)).length === n - 1, artistsBefore, { timeout: 30_000 }).then(() => true, () => false);
   // Settings are pulled at start and when the app comes back to the front: reload to force it.
   await page2.reload();
   await page2.waitForFunction(() => window.__settings, null, { timeout: 60_000 });
@@ -135,13 +140,14 @@ try {
     deviceListed: devices.devices.some((d) => d.id === conn.deviceId),
     refusedAfterRevoke: /revoked|wrong|Missing/i.test(afterRevoke),
     editSyncedToSecondDevice: editSynced,
+    mergeSyncedToSecondDevice: mergeSynced,
     settingsSyncedToSecondDevice: settingsSynced,
     deviceOnlySettingStayedLocal: deviceOnlyKept,
     restoreRoundTrip: restored,
     pageErrors: errors,
   };
   console.log(JSON.stringify(result, null, 2));
-  failed = !(result.ipStrippedOnServer && result.paired && result.webPlays === expected && result.stillConnectedAfterReload && result.deviceListed && result.refusedAfterRevoke && editSynced && settingsSynced && deviceOnlyKept && restored && errors.length === 0);
+  failed = !(result.ipStrippedOnServer && result.paired && result.webPlays === expected && result.stillConnectedAfterReload && result.deviceListed && result.refusedAfterRevoke && editSynced && mergeSynced && settingsSynced && deviceOnlyKept && restored && errors.length === 0);
 } catch (e) {
   console.error(e);
   failed = true;

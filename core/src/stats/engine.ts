@@ -98,6 +98,21 @@ export interface Streaks {
 const ALBUM_KEY = "lower(t.artist_name) || '|' || lower(coalesce(t.album_name, ''))";
 
 /**
+ * The track a row counts as. A track merged into another (edits/merges.ts)
+ * has canon_key set; its name, artist and album already match the kept
+ * track, so only per-track grouping needs this.
+ */
+const CANON = "coalesce(t.canon_key, t.track_key)";
+
+/**
+ * `p.track_key IN (...)`: every track that counts as the same track as the
+ * parameter, merged ones included. Takes the track key twice.
+ */
+const sameTrack = () => `p.track_key IN (
+  SELECT track_key FROM tracks WHERE track_key = (SELECT coalesce(canon_key, track_key) FROM tracks WHERE track_key = ?)
+  UNION ALL SELECT track_key FROM tracks WHERE canon_key = (SELECT coalesce(canon_key, track_key) FROM tracks WHERE track_key = ?))`;
+
+/**
  * All stats are plain SQL over `plays`, using `ts_local` (see schema.ts) so
  * calendar maths needs no timezone logic in SQL.
  */
@@ -166,7 +181,7 @@ export class StatsEngine {
     const r = opts.range ?? {};
     if (r.from) { parts.push("p.ts_local >= ?"); params.push(localDateMs(r.from)); }
     if (r.to) { parts.push("p.ts_local < ?"); params.push(localDateMs(r.to) + 86_400_000); }
-    if (opts.trackKey) { parts.push("p.track_key = ?"); params.push(opts.trackKey); }
+    if (opts.trackKey) { parts.push(sameTrack()); params.push(opts.trackKey, opts.trackKey); }
     if (opts.artistName) { parts.push("t.artist_name = ? COLLATE NOCASE"); params.push(opts.artistName); }
     if (opts.q?.trim()) {
       const like = `%${opts.q.trim().replace(/[\\%_]/g, (c) => "\\" + c)}%`;
@@ -257,7 +272,7 @@ export class StatsEngine {
     const [r] = await this.db.select<Totals>(
       `SELECT coalesce(SUM(x.n), 0) AS plays,
               coalesce(SUM(x.ms), 0) AS ms,
-              COUNT(*) AS tracks,
+              COUNT(DISTINCT ${CANON}) AS tracks,
               COUNT(DISTINCT lower(t.artist_name)) AS artists,
               COUNT(DISTINCT CASE WHEN t.album_name IS NOT NULL THEN ${ALBUM_KEY} END) AS albums,
               (SELECT COUNT(DISTINCT p.ts_local / 86400000) FROM plays p WHERE ${f.sql}) AS activeDays,
@@ -278,9 +293,10 @@ export class StatsEngine {
     return this.db.select<TopTrack>(
       `SELECT x.track_key AS trackKey, t.name, t.artist_name AS artistName, t.album_name AS albumName,
               al.image_url AS imageUrl, al.image_small AS imageSmall, x.plays, x.ms
-         FROM (SELECT p.track_key, COUNT(*) AS plays, SUM(p.ms_played) AS ms
-                 FROM plays p WHERE ${f.sql}
-                GROUP BY p.track_key
+         FROM (SELECT ${CANON} AS track_key, SUM(pt.n) AS plays, SUM(pt.ms) AS ms
+                 FROM (SELECT p.track_key, COUNT(*) AS n, SUM(p.ms_played) AS ms FROM plays p WHERE ${f.sql} GROUP BY p.track_key) pt
+                 JOIN tracks t ON t.track_key = pt.track_key
+                GROUP BY ${CANON}
                 ORDER BY ${this.orderBy(by)}
                 LIMIT ? OFFSET ?) x
          JOIN tracks t ON t.track_key = x.track_key
@@ -295,7 +311,7 @@ export class StatsEngine {
     return this.db.select<TopArtist>(
       `SELECT x.name, ar.artist_id AS artistId, ar.image_url AS imageUrl, ar.image_small AS imageSmall,
               x.plays, x.ms, x.tracks
-         FROM (SELECT MIN(t.artist_name) AS name, SUM(pt.n) AS plays, SUM(pt.ms) AS ms, COUNT(*) AS tracks
+         FROM (SELECT MIN(t.artist_name) AS name, SUM(pt.n) AS plays, SUM(pt.ms) AS ms, COUNT(DISTINCT ${CANON}) AS tracks
                  FROM (SELECT p.track_key, COUNT(*) AS n, SUM(p.ms_played) AS ms FROM plays p WHERE ${f.sql} GROUP BY p.track_key) pt
                  JOIN tracks t ON t.track_key = pt.track_key
                 GROUP BY lower(t.artist_name)
@@ -413,7 +429,9 @@ export class StatsEngine {
     if (kind === "track") {
       return this.db.select(
         `SELECT x.track_key AS key, t.name, t.artist_name AS artistName, x.lo AS firstTs, x.n AS plays
-           FROM (${perTrack}) x JOIN tracks t ON t.track_key = x.track_key
+           FROM (SELECT ${CANON} AS track_key, MIN(y.lo) AS lo, MIN(y.lo_local) AS lo_local, SUM(y.n) AS n
+                   FROM (${perTrack}) y JOIN tracks t ON t.track_key = y.track_key GROUP BY ${CANON}) x
+           JOIN tracks t ON t.track_key = x.track_key
           WHERE x.lo_local >= ? AND x.lo_local < ?
           ORDER BY firstTs DESC
           LIMIT ?`,
@@ -440,7 +458,8 @@ export class StatsEngine {
     // First play per track is computed once; artists take their earliest track.
     const [r] = await this.db.select<{ tracks: number; artists: number }>(
       `WITH pt AS (SELECT p.track_key, MIN(p.ts_local) AS f FROM plays p WHERE ${all.sql} GROUP BY p.track_key)
-       SELECT (SELECT COUNT(*) FROM pt WHERE f >= ? AND f < ?) AS tracks,
+       SELECT (SELECT COUNT(*) FROM (SELECT MIN(pt.f) AS f FROM pt JOIN tracks t ON t.track_key = pt.track_key
+                                      GROUP BY ${CANON}) WHERE f >= ? AND f < ?) AS tracks,
               (SELECT COUNT(*) FROM (SELECT MIN(pt.f) AS f FROM pt JOIN tracks t ON t.track_key = pt.track_key
                                       GROUP BY lower(t.artist_name)) WHERE f >= ? AND f < ?) AS artists`,
       [...all.params, lo, hi, lo, hi],
@@ -460,24 +479,24 @@ export class StatsEngine {
 
   async trackHistory(trackKey: string, granularity: Granularity = "month", range: DateRange = {}, opts: { weekStart?: 0 | 1 } = {}): Promise<Bucket[]> {
     const f = this.filter(range);
-    return this.db.select<Bucket>(bucketed(granularity, opts.weekStart ?? 1, `FROM plays p WHERE ${f.sql} AND p.track_key = ?`), [...f.params, trackKey]);
+    return this.db.select<Bucket>(bucketed(granularity, opts.weekStart ?? 1, `FROM plays p WHERE ${f.sql} AND ${sameTrack()}`), [...f.params, trackKey, trackKey]);
   }
 
   async artistDetail(artistName: string, range: DateRange = {}) {
     const f = this.filter(range);
     const [summary] = await this.db.select<{ plays: number; ms: number; tracks: number; firstTs: number | null; lastTs: number | null }>(
-      `SELECT COUNT(*) AS plays, coalesce(SUM(p.ms_played), 0) AS ms, COUNT(DISTINCT p.track_key) AS tracks,
+      `SELECT COUNT(*) AS plays, coalesce(SUM(p.ms_played), 0) AS ms, COUNT(DISTINCT ${CANON}) AS tracks,
               MIN(p.ts) AS firstTs, MAX(p.ts) AS lastTs
          FROM plays p JOIN tracks t ON t.track_key = p.track_key
         WHERE ${f.sql} AND t.artist_name = ? COLLATE NOCASE`,
       [...f.params, artistName],
     );
     const topTracks = await this.db.select<TopTrack>(
-      `SELECT p.track_key AS trackKey, MIN(t.name) AS name, MIN(t.artist_name) AS artistName, MIN(t.album_name) AS albumName,
+      `SELECT ${CANON} AS trackKey, MIN(t.name) AS name, MIN(t.artist_name) AS artistName, MIN(t.album_name) AS albumName,
               MAX(al.image_url) AS imageUrl, MAX(al.image_small) AS imageSmall, COUNT(*) AS plays, SUM(p.ms_played) AS ms
          FROM plays p JOIN tracks t ON t.track_key = p.track_key LEFT JOIN albums al ON al.album_id = t.album_id
         WHERE ${f.sql} AND t.artist_name = ? COLLATE NOCASE
-        GROUP BY p.track_key ORDER BY plays DESC, ms DESC LIMIT 20`,
+        GROUP BY ${CANON} ORDER BY plays DESC, ms DESC LIMIT 20`,
       [...f.params, artistName],
     );
     const [artist] = await this.db.select<{ artistId: string; imageUrl: string | null; genres: string | null }>(
@@ -499,13 +518,15 @@ export class StatsEngine {
     const f = this.filter(range);
     const [summary] = await this.db.select<{ plays: number; ms: number; firstTs: number | null; lastTs: number | null }>(
       `SELECT COUNT(*) AS plays, coalesce(SUM(p.ms_played), 0) AS ms, MIN(p.ts) AS firstTs, MAX(p.ts) AS lastTs
-         FROM plays p WHERE ${f.sql} AND p.track_key = ?`,
-      [...f.params, trackKey],
+         FROM plays p WHERE ${f.sql} AND ${sameTrack()}`,
+      [...f.params, trackKey, trackKey],
     );
+    // A merged-away track's page shows the track it was merged into.
     const [track] = await this.db.select<Record<string, unknown>>(
       `SELECT t.track_key AS trackKey, t.name, t.artist_name AS artistName, t.album_name AS albumName,
               t.duration_ms AS durationMs, al.image_url AS imageUrl, al.release_date AS releaseDate
-         FROM tracks t LEFT JOIN albums al ON al.album_id = t.album_id WHERE t.track_key = ?`,
+         FROM tracks t LEFT JOIN albums al ON al.album_id = t.album_id
+        WHERE t.track_key = (SELECT coalesce(canon_key, track_key) FROM tracks WHERE track_key = ?)`,
       [trackKey],
     );
     const skips = await this.skipRate(range, trackKey);
@@ -524,8 +545,8 @@ export class StatsEngine {
     const [r] = await this.db.select<{ plays: number; skips: number }>(
       `SELECT COUNT(*) AS plays,
               coalesce(SUM(CASE WHEN p.skipped = 1 OR p.reason_end = 'fwdbtn' THEN 1 ELSE 0 END), 0) AS skips
-         FROM plays p WHERE ${f.sql} AND p.source = 'export' ${trackKey ? "AND p.track_key = ?" : ""}`,
-      trackKey ? [...f.params, trackKey] : f.params,
+         FROM plays p WHERE ${f.sql} AND p.source = 'export' ${trackKey ? `AND ${sameTrack()}` : ""}`,
+      trackKey ? [...f.params, trackKey, trackKey] : f.params,
     );
     return { plays: r!.plays, skips: r!.skips, rate: r!.plays ? r!.skips / r!.plays : null };
   }
@@ -535,12 +556,12 @@ export class StatsEngine {
     const f = this.filter(range, { minMs: false });
     return this.db.select<{ trackKey: string; name: string; artistName: string; plays: number; skips: number; rate: number }>(
       `SELECT x.trackKey, t.name, t.artist_name AS artistName, x.plays, x.skips, x.rate
-         FROM (SELECT p.track_key AS trackKey, COUNT(*) AS plays,
+         FROM (SELECT ${CANON} AS trackKey, COUNT(*) AS plays,
                       SUM(CASE WHEN p.skipped = 1 OR p.reason_end = 'fwdbtn' THEN 1 ELSE 0 END) AS skips,
                       1.0 * SUM(CASE WHEN p.skipped = 1 OR p.reason_end = 'fwdbtn' THEN 1 ELSE 0 END) / COUNT(*) AS rate
-                 FROM plays p
+                 FROM plays p JOIN tracks t ON t.track_key = p.track_key
                 WHERE ${f.sql} AND p.source = 'export'
-                GROUP BY p.track_key HAVING COUNT(*) >= ?
+                GROUP BY ${CANON} HAVING COUNT(*) >= ?
                 ORDER BY rate DESC, plays DESC LIMIT ?) x
          JOIN tracks t ON t.track_key = x.trackKey
         ORDER BY x.rate DESC, x.plays DESC`,
@@ -581,7 +602,7 @@ export class StatsEngine {
   async recentPlays(limit = 50, beforeTs?: number) {
     const f = this.filter({}, { minMs: false });
     return this.db.select<{ ts: number; msPlayed: number; estimated: number; source: string; trackKey: string; name: string; artistName: string; imageSmall: string | null }>(
-      `SELECT p.ts, p.ms_played AS msPlayed, p.ms_estimated AS estimated, p.source, p.track_key AS trackKey,
+      `SELECT p.ts, p.ms_played AS msPlayed, p.ms_estimated AS estimated, p.source, coalesce(t.canon_key, p.track_key) AS trackKey,
               t.name, t.artist_name AS artistName, al.image_small AS imageSmall
          FROM plays p JOIN tracks t ON t.track_key = p.track_key LEFT JOIN albums al ON al.album_id = t.album_id
         WHERE ${f.sql} ${beforeTs !== undefined ? "AND p.ts < ?" : ""}
@@ -594,7 +615,7 @@ export class StatsEngine {
     const like = `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
     const tracks = await this.db.select<{ trackKey: string; name: string; artistName: string }>(
       `SELECT track_key AS trackKey, name, artist_name AS artistName FROM tracks
-        WHERE name LIKE ? ESCAPE '\\' OR artist_name LIKE ? ESCAPE '\\' LIMIT ?`,
+        WHERE canon_key IS NULL AND (name LIKE ? ESCAPE '\\' OR artist_name LIKE ? ESCAPE '\\') LIMIT ?`,
       [like, like, limit],
     );
     const artists = await this.db.select<{ name: string }>(
@@ -654,18 +675,18 @@ export class StatsEngine {
     const [summary] = await this.db.select<{ name: string | null; artistName: string | null; albumId: string | null; imageUrl: string | null; imageSmall: string | null; releaseDate: string | null; plays: number; ms: number; tracks: number; firstTs: number | null; lastTs: number | null }>(
       `SELECT MIN(t.album_name) AS name, MIN(t.artist_name) AS artistName, MAX(al.album_id) AS albumId,
               MAX(al.image_url) AS imageUrl, MAX(al.image_small) AS imageSmall, MAX(al.release_date) AS releaseDate,
-              COUNT(*) AS plays, coalesce(SUM(p.ms_played), 0) AS ms, COUNT(DISTINCT p.track_key) AS tracks,
+              COUNT(*) AS plays, coalesce(SUM(p.ms_played), 0) AS ms, COUNT(DISTINCT ${CANON}) AS tracks,
               MIN(p.ts) AS firstTs, MAX(p.ts) AS lastTs
          FROM plays p JOIN tracks t ON t.track_key = p.track_key LEFT JOIN albums al ON al.album_id = t.album_id
         WHERE ${f.sql} AND ${match}`,
       [...f.params, artistName, albumName],
     );
     const topTracks = await this.db.select<TopTrack>(
-      `SELECT p.track_key AS trackKey, MIN(t.name) AS name, MIN(t.artist_name) AS artistName, MIN(t.album_name) AS albumName,
+      `SELECT ${CANON} AS trackKey, MIN(t.name) AS name, MIN(t.artist_name) AS artistName, MIN(t.album_name) AS albumName,
               MAX(al.image_url) AS imageUrl, MAX(al.image_small) AS imageSmall, COUNT(*) AS plays, SUM(p.ms_played) AS ms
          FROM plays p JOIN tracks t ON t.track_key = p.track_key LEFT JOIN albums al ON al.album_id = t.album_id
         WHERE ${f.sql} AND ${match}
-        GROUP BY p.track_key ORDER BY plays DESC, ms DESC`,
+        GROUP BY ${CANON} ORDER BY plays DESC, ms DESC`,
       [...f.params, artistName, albumName],
     );
     const s = summary!;

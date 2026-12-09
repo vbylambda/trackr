@@ -220,3 +220,60 @@ export function artistArt(hue: number, seed: number): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><radialGradient id="a" cx="${0.3 + r() * 0.4}" cy="0.35" r="0.9"><stop offset="0" stop-color="hsl(${hue} 60% 62%)"/><stop offset="0.55" stop-color="hsl(${(hue + 30) % 360} 45% 30%)"/><stop offset="1" stop-color="hsl(${(hue + 60) % 360} 40% 10%)"/></radialGradient></defs><rect width="200" height="200" fill="url(#a)"/><circle cx="100" cy="86" r="34" fill="hsl(${hue} 30% 12%)" opacity="0.55"/><path d="M38 200 C 46 140, 154 140, 162 200 Z" fill="hsl(${hue} 30% 12%)" opacity="0.55"/></svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
+
+/**
+ * Makes some rows look like the duplicates a real library has, so the demo
+ * has something to merge: a remaster and a deluxe-edition copy of popular
+ * tracks, a live version, and an artist name spelt two ways. Deterministic;
+ * only rewrites names and ids, so the listening pattern is unchanged.
+ */
+export function addDemoDuplicates(rows: ExtendedHistoryRow[], lib: SynthArtist[]): void {
+  const byArtist = new Map(lib.map((a) => [a.name, a]));
+  const top = [...lib].sort((a, b) => b.base - a.base);
+  const hits = top.slice(0, 5).map((a) => {
+    const all = a.albums.flatMap((al) => al.tracks);
+    return all.reduce((m, t) => (t.weight > m.weight ? t : m), all[0]);
+  });
+  const remaster = new Set(hits.slice(0, 3).map((t) => t.uri));
+  const deluxe = hits[3]?.album;
+  const deluxeArtist = hits[3]?.artist;
+  const live = hits[4]?.uri;
+  const respelled = top.find((a) => /[aeiou]/.test(a.name) && a !== byArtist.get(hits[3]?.artist ?? ""))?.name;
+  const accent = respelled?.replace(/e(?!.*e)/, "é");
+  // The generator reuses titles; real artists rarely have two different songs
+  // with one name, so give repeats a distinct title first.
+  const titleOf = new Map<string, string>();
+  const used = new Map<string, Set<string>>();
+  for (const a of lib) {
+    const names = new Set<string>();
+    used.set(a.name, names);
+    for (const t of a.albums.flatMap((al) => al.tracks)) {
+      let name = t.name;
+      for (let k = 2; names.has(name.toLowerCase()); k++) name = `${t.name} ${["", "", "II", "III", "IV", "V", "VI"][k] ?? k}`;
+      names.add(name.toLowerCase());
+      titleOf.set(t.uri, name);
+    }
+  }
+  for (const r of rows) r.master_metadata_track_name = titleOf.get(r.spotify_track_uri ?? "") ?? r.master_metadata_track_name;
+  const seen = new Map<string, number>();
+  for (const r of rows) {
+    const uri = r.spotify_track_uri ?? "";
+    const n = (seen.get(uri) ?? 0) + 1;
+    seen.set(uri, n);
+    if (remaster.has(uri) && n % 4 === 0) {
+      r.master_metadata_track_name = `${r.master_metadata_track_name} - Remastered 2019`;
+      r.spotify_track_uri = `${uri}r`;
+    } else if (live === uri && n % 6 === 0) {
+      r.master_metadata_track_name = `${r.master_metadata_track_name} - Live at the Roundhouse`;
+      r.master_metadata_album_album_name = "Live at the Roundhouse";
+      r.spotify_track_uri = `${uri}l`;
+      r.ms_played = Math.round(r.ms_played * 1.12);
+    } else if (deluxe && r.master_metadata_album_album_name === deluxe && r.master_metadata_album_artist_name === deluxeArtist && n % 3 === 0) {
+      r.master_metadata_album_album_name = `${deluxe} (Deluxe Edition)`;
+      r.spotify_track_uri = `${uri}d`;
+    } else if (accent && accent !== respelled && r.master_metadata_album_artist_name === respelled && n % 5 === 0) {
+      r.master_metadata_album_artist_name = accent;
+      r.spotify_track_uri = `${uri}a`;
+    }
+  }
+}

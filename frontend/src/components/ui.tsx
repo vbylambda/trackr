@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type CSSProperties } from "react";
+import { useEffect, useState, type ReactNode, type CSSProperties } from "react";
 import { useTween } from "../lib/hooks";
 import { useFmt } from "../lib/format";
 import { Icon } from "./Icon";
@@ -155,5 +155,22 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
     <button role="switch" aria-checked={checked} aria-label={label} className={`toggle ${checked ? "on" : ""}`} onClick={() => onChange(!checked)}>
       <span />
     </button>
+  );
+}
+
+/** Centred dialog over a dimmed page; Escape or a click outside closes it. */
+export function Modal({ title, children, onClose, wide = false }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [onClose]);
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className={`dialog glass-pop${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <h2>{title}</h2>
+        {children}
+      </div>
+    </div>
   );
 }

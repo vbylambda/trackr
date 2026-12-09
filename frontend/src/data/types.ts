@@ -13,8 +13,11 @@ import type {
 import type { PlayRow } from "@core/stats/engine";
 import type { Insights, Entity, EntityKind } from "@core/stats/insights";
 import type { EditListItem, PlayPatch, UndoToken } from "@core/edits/edits";
+import type { MergeCandidate, MergeKind, MergeListItem, MergeRef, MergeUndoToken } from "@core/edits/merges";
+import type { DuplicateItem, DuplicateReport, DuplicateSuggestion } from "@core/edits/duplicates";
 
 export type { PlayRow, Insights, Entity, EntityKind, EditListItem, PlayPatch, UndoToken };
+export type { MergeCandidate, MergeKind, MergeListItem, MergeRef, MergeUndoToken, DuplicateItem, DuplicateReport, DuplicateSuggestion };
 
 export interface ListPlaysOptions {
   range?: DateRange;
@@ -37,6 +40,20 @@ export interface EditsApi {
   syncNote?(): Promise<string | null>;
   /** True when changes are sent to a sync server (cloud mode); drives the "not synced yet" hint. */
   syncs?: boolean;
+
+  // Merging duplicates (tracks, albums, artists). Synced like stream edits.
+  /** Suggested duplicates; "likely" ones can be merged in one tap, "check" ones are versions that may be deliberate. */
+  duplicates(kinds?: MergeKind[]): Promise<DuplicateReport>;
+  /** Makes `sources` count as `target` everywhere, including future plays. */
+  merge(target: MergeRef, sources: MergeRef[], reason?: "manual" | "suggested"): Promise<MergeUndoToken & { merged: number }>;
+  /** "Not duplicates": stops suggesting these together. */
+  keepApart(items: MergeRef[]): Promise<MergeUndoToken>;
+  undoMerge(token: MergeUndoToken): Promise<void>;
+  merges(): Promise<{ items: MergeListItem[]; keptApart: number }>;
+  unmerge(uid: string): Promise<void>;
+  clearKeptApart(): Promise<number>;
+  /** Library search for picking items to merge by hand. */
+  searchMergeable(kind: MergeKind, q: string, artistName?: string): Promise<MergeCandidate[]>;
 }
 
 export type { Bucket, DateRange, Granularity, RankBy, Streaks, StatsSettings, TopAlbum, TopArtist, TopTrack, Totals };
