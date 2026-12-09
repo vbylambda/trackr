@@ -18,6 +18,19 @@ New-Item -ItemType File -Path (Join-Path $env:LOCALAPPDATA $marker) | Out-Null
 $packaged = [bool](Get-ChildItem (Join-Path $env:LOCALAPPDATA "Packages\*\LocalCache\Local\$marker") -ErrorAction SilentlyContinue)
 Remove-Item (Join-Path $env:LOCALAPPDATA $marker) -Force -ErrorAction SilentlyContinue
 
+# After a git pull, new packages (e.g. a new Tauri plugin) must be installed
+# before building. Install whenever package-lock.json differs from the last
+# install this script did.
+$lock = Join-Path $root "package-lock.json"
+$stamp = Join-Path $root "node_modules\.trackr-lock-hash"
+$lockHash = (Get-FileHash $lock -Algorithm SHA256).Hash
+if (-not (Test-Path $stamp) -or (Get-Content $stamp -Raw).Trim() -ne $lockHash) {
+  Write-Host "Packages changed since the last install: running npm install..."
+  npm install --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { throw "npm install failed" }
+  Set-Content -Path $stamp -Value $lockHash -NoNewline
+}
+
 npm run build
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 $setup = Get-ChildItem (Join-Path $target "release\bundle\nsis") -Filter "Trackr_*-setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1
