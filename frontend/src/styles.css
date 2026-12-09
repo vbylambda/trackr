@@ -418,13 +418,22 @@ select.input { padding-right: 8px; max-width: 260px; }
    ========================================================================== */
 .chart { position: relative; width: 100%; user-select: none; touch-action: pan-y; }
 .chart svg { display: block; overflow: visible; }
-.chart .grid { stroke: rgba(255, 255, 255, 0.05); }
-.chart .cursor { stroke: rgba(255, 255, 255, 0.25); stroke-dasharray: 3 3; }
-.axis { fill: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+/* Chart chrome (see src/charts/kit.tsx): solid hairline grid one step off the card,
+   a slightly stronger baseline, solid crosshair, muted axis text, values in the text colour. */
+.chart .grid { stroke: rgba(255, 255, 255, 0.06); stroke-width: 1; shape-rendering: crispEdges; }
+.chart .grid.base { stroke: rgba(255, 255, 255, 0.16); }
+.chart .cursor { stroke: rgba(255, 255, 255, 0.32); stroke-width: 1; pointer-events: none; shape-rendering: crispEdges; }
+.axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .axis.strong { fill: var(--text); font-weight: 600; }
-.bar { fill: rgb(var(--accent-rgb) / 0.42); transition: fill var(--t); }
+.axis-title { fill: var(--muted); font-size: 11px; font-weight: 500; }
+.bar { fill: rgb(var(--accent-rgb) / 0.45); transition: fill var(--t); }
 .bar.on { fill: var(--accent); }
+.cbar { transition: opacity var(--t); }
 .chart-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 0.88rem; }
+/* Colour keys, the same in every legend and tooltip: a rounded square for filled marks, a short line for lines. */
+.key { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; }
+.key.line { width: 12px; height: 3px; border-radius: 2px; vertical-align: 3px; }
+.tip .key { margin-right: 7px; }
 .chart-note { margin-top: 10px; font-size: 0.78rem; color: var(--dim); }
 .tip { position: absolute; z-index: 10; pointer-events: none; transform: translate(-50%, -100%); padding: 9px 12px; border-radius: 10px; min-width: 150px; font-size: 0.8rem; white-space: nowrap; animation: pop 120ms var(--ease); }
 .tip-t { font-weight: 650; margin-bottom: 5px; }
@@ -444,7 +453,7 @@ select.input { padding-right: 8px; max-width: 260px; }
 .readout { display: flex; gap: 18px; align-items: center; justify-content: center; flex-wrap: wrap; font-size: 0.82rem; color: var(--muted); min-height: 22px; width: 100%; }
 .readout b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .legend { display: inline-flex; align-items: center; gap: 3px; font-size: 0.72rem; color: var(--dim); margin-left: auto; }
-.legend i { width: 11px; height: 11px; border-radius: 3px; }
+.legend i { width: 10px; height: 10px; border-radius: 3px; }
 
 .hh { display: grid; gap: 12px; }
 .hh-grid { display: grid; grid-template-columns: 34px repeat(24, minmax(0, 1fr)); gap: 3px; }
@@ -661,9 +670,7 @@ input[type="range"] { width: 180px; accent-color: var(--accent); }
 /* legends: text stays in text colours; the swatch carries identity */
 .clegend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 0.8rem; color: var(--text); }
 .clegend li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.clegend i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .clegend small { color: var(--muted); font-size: 0.74rem; }
-.tip-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
 .axis.line-label { fill: var(--text); font-size: 11px; }
 
 /* on this day */
@@ -817,14 +824,13 @@ input[type="range"] { width: 180px; accent-color: var(--accent); }
 /* ---------------------------------------------- Top: how the top items got there */
 .rank-mark { position: absolute; left: 0; top: 16px; bottom: 16px; width: 3px; border-radius: 0 3px 3px 0; }
 .cum-actions { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
-.rank-lines { display: grid; gap: 8px; }
+.rank-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .rank-lines .rl-line { transition: opacity 160ms var(--ease); }
 .rl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
 .rl-legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 12px; }
 .rl-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; text-align: left; color: var(--text); transition: background var(--t); }
 .rl-item:hover, .rl-item.on { background: rgba(255, 255, 255, 0.07); }
 .rl-item.on { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }
-.rl-swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .rl-pos { width: 14px; color: var(--dim); font-size: 0.8rem; text-align: right; flex: none; }
 .rl-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 550; font-size: 0.9rem; }
 .rl-v { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }

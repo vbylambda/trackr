@@ -120,9 +120,9 @@ function OverTime({ range, by, days, today }: { range: DateRange; by: RankBy; da
       </>}
       note={metric !== "listening" ? `Different ${metric} you streamed in each ${gran}.` : gapKeys.length ? "Hatched bands are sync gaps where plays may be missing. Re-import your export to fill them." : undefined}>
       {metric !== "listening"
-        ? (m.data ? <MultiLine keys={m.data.map((b) => b.key)} granularity={gran} height={260} area valueLabel={metric[0]!.toUpperCase() + metric.slice(1)} yFormat={(v) => fmt.compact(v)}
+        ? (m.data ? <MultiLine keys={m.data.map((b) => b.key)} granularity={gran} area valueLabel={metric[0]!.toUpperCase() + metric.slice(1)} yFormat={(v) => fmt.compact(v)}
             series={[{ id: metric, name: metric, color: "var(--accent)", values: m.data.map((b) => b[metric]) }]} /> : <Skeleton h={260} />)
-        : q.data ? <TimeChart data={data} by={by} granularity={gran} cumulative={cum} gaps={gapKeys} height={260} partialLast={isCurrent(data[data.length - 1]?.key, gran, today)} /> : <Skeleton h={260} />}
+        : q.data ? <TimeChart data={data} by={by} granularity={gran} cumulative={cum} gaps={gapKeys} partialLast={isCurrent(data[data.length - 1]?.key, gran, today)} /> : <Skeleton h={260} />}
     </ChartCard>
   );
 }

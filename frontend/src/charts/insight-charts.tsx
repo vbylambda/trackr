@@ -2,22 +2,21 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSize, useTweenArray } from "../lib/hooks";
 import { useFmt } from "../lib/format";
 import { useSettings } from "../state/settings";
-import { TipBox, niceMax } from "./charts";
+import { TipBox } from "./charts";
+import {
+  AreaWash, ChartEmpty, Crosshair, Dot, Key, LINE_W, XLabels, YGrid, barPath, barWidth, chartHeight, hbarPath,
+  linePath, niceTicks, placeXLabels, timeLabeler, useSvgId, yPad,
+} from "./kit";
 import { Icon } from "../components/Icon";
 import { Segmented } from "../components/ui";
 import type { Granularity } from "../data/types";
 
-/** Axis max rounded up to a whole number of 1/2/2.5/5 steps, so every gridline label is a round number. */
-function niceAxis(v: number): number {
-  const step = niceMax(Math.max(1e-9, v) / 4);
-  return Math.ceil(Math.max(1e-9, v) / step - 1e-9) * step;
-}
-function axisFracs(max: number): number[] {
-  const step = niceMax(max / 4);
-  const out: number[] = [];
-  for (let k = 0; k * step <= max + 1e-9; k++) out.push((k * step) / max);
-  return out;
-}
+/** Pointer x → nearest point index on a line chart whose points run edge to edge. */
+const pointAt = (e: React.PointerEvent<SVGRectElement>, n: number) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const i = n <= 1 ? 0 : Math.round(((e.clientX - r.left) / r.width) * (n - 1));
+  return Math.max(0, Math.min(n - 1, i));
+};
 
 /* ------------------------------------------------------------ colour */
 
@@ -40,21 +39,16 @@ export function colorMap(idsByImportance: string[]): (id: string | null | undefi
   return (id) => (id && m.get(id)) || OTHER;
 }
 
-export function LegendRow({ items, other }: { items: { label: string; color: string; sub?: string }[]; other?: boolean }) {
+export function LegendRow({ items, other, line = false }: { items: { label: string; color: string; sub?: string }[]; other?: boolean; line?: boolean }) {
   return (
     <ul className="clegend">
       {items.map((it) => (
-        <li key={it.label}><i style={{ background: it.color }} /><span>{it.label}</span>{it.sub && <small>{it.sub}</small>}</li>
+        <li key={it.label}><Key color={it.color} line={line} /><span>{it.label}</span>{it.sub && <small>{it.sub}</small>}</li>
       ))}
-      {other && <li><i style={{ background: OTHER }} /><span>Other</span></li>}
+      {other && <li><Key color={OTHER} line={line} /><span>Other</span></li>}
     </ul>
   );
 }
-
-const shortKey = (k: string, g: Granularity) =>
-  g === "year" ? k : g === "month"
-    ? new Date(k + "-01T00:00:00Z").toLocaleDateString(undefined, { month: "short", year: "2-digit", timeZone: "UTC" })
-    : new Date(k + "T00:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "2-digit", timeZone: "UTC" });
 
 /* ------------------------------------------------------------ coloured bars */
 
@@ -66,51 +60,54 @@ export interface ColorBar {
   tip: ReactNode;
 }
 
-/** Vertical bars, one colour per bar (by entity), hover tooltip. Values may be negative-free only. */
-export function ColorBars({ data, height = 240, yFormat, yLabel }: { data: ColorBar[]; height?: number; yFormat?: (v: number) => string; yLabel?: string }) {
+/** Vertical bars, one colour per bar (by entity), hover tooltip. Values must be zero or more. */
+export function ColorBars({ data, height: fixedH, yFormat, yLabel, granularity }: {
+  data: ColorBar[];
+  height?: number;
+  yFormat?: (v: number) => string;
+  yLabel?: string;
+  /** When the keys are time buckets, label the axis like every other time axis. */
+  granularity?: Granularity;
+}) {
   const [ref, { width }] = useSize<HTMLDivElement>();
   const fmt = useFmt();
   const [hover, setHover] = useState<number | null>(null);
   const vals = useTweenArray(data.map((d) => d.value));
-  const max = niceAxis(Math.max(1e-9, ...data.map((d) => d.value)));
-  const pad = { l: 40, r: 6, t: 12, b: 24 };
+  const f = yFormat ?? ((v: number) => fmt.compact(v));
+  const height = fixedH ?? chartHeight(width, { min: 210, max: 280 });
+  const { max, ticks } = niceTicks(Math.max(0, ...data.map((d) => d.value)));
+  const tickLabels = ticks.map(f);
+  const pad = { l: yPad(tickLabels), r: 4, t: 12, b: 26 };
   const w = Math.max(0, width - pad.l - pad.r);
   const h = height - pad.t - pad.b;
   const n = data.length;
   const slot = w / Math.max(1, n);
-  const gap = slot > 6 ? 2 : slot > 3 ? 1 : 0;
-  const bw = Math.max(1, Math.min(40, slot - gap));
-  const labelEvery = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(w / 58))));
+  const bw = barWidth(slot);
+  const xl = placeXLabels(n, (i) => pad.l + slot * i + slot / 2, granularity ? timeLabeler(data.map((d) => d.key), granularity) : (i) => data[i]!.label, pad.l, width - pad.r);
   const y = (v: number) => pad.t + h - (v / max) * h;
-  const f = yFormat ?? ((v: number) => fmt.compact(v));
   return (
     <div className="chart" ref={ref} style={{ height }}>
-      {width > 0 && (
+      {width > 0 && n > 0 && (
         <svg width={width} height={height} role="img" aria-label={yLabel}>
-          {[0, 0.5, 1].map((t) => (
-            <g key={t}>
-              <line x1={pad.l} x2={width - pad.r} y1={y(t * max)} y2={y(t * max)} className="grid" />
-              <text x={pad.l - 8} y={y(t * max) + 4} className="axis" textAnchor="end">{f(t * max)}</text>
-            </g>
-          ))}
+          <YGrid ticks={ticks} labels={tickLabels} x0={pad.l} x1={width - pad.r} y={y} />
           {data.map((d, i) => {
-            const x = pad.l + slot * i + (slot - bw) / 2;
+            const cx = pad.l + slot * i + slot / 2;
             const v = Math.max(0, vals[i] ?? 0);
             const bh = v > 0 ? Math.max(2, (v / max) * h) : 0;
             return (
               <g key={d.key} onPointerEnter={() => setHover(i)} onPointerDown={() => setHover(i)} onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)}>
                 <rect x={pad.l + slot * i} y={pad.t} width={slot} height={h + pad.b} fill="transparent" />
-                <rect x={x} y={pad.t + h - bh} width={bw} height={bh} rx={Math.min(3, bw / 3)} fill={d.color} opacity={hover === null || hover === i ? 1 : 0.45} />
-                {i % labelEvery === 0 && <text x={pad.l + slot * i + slot / 2} y={height - 6} className="axis" textAnchor="middle">{d.label}</text>}
+                <path d={barPath(cx - bw / 2, pad.t + h - bh, bw, bh)} fill={d.color} className="cbar" opacity={hover === null || hover === i ? 1 : 0.4} />
               </g>
             );
           })}
+          <XLabels labels={xl} y={height - 7} hover={hover} />
         </svg>
       )}
       {hover !== null && data[hover] && (
-        <TipBox width={width} tip={{ x: pad.l + slot * hover + slot / 2, y: Math.max(0, y(Math.max(0, data[hover].value)) - 10), content: data[hover].tip }} />
+        <TipBox width={width} tip={{ x: pad.l + slot * hover + slot / 2, y: Math.max(0, y(Math.max(0, data[hover].value)) - 12), content: data[hover].tip }} />
       )}
-      {n === 0 && <div className="chart-empty">Nothing in this period</div>}
+      {n === 0 && <ChartEmpty />}
     </div>
   );
 }
@@ -129,7 +126,7 @@ export interface LineSeries {
  * tooltip lists every series at that point. Up to 5 series get direct
  * labels at the line end, and a legend is always shown for 2+.
  */
-export function MultiLine({ keys, series, granularity, height = 260, yFormat, area = false, valueLabel = "Value" }: {
+export function MultiLine({ keys, series, granularity, height: fixedH, yFormat, area = false, valueLabel = "Value" }: {
   keys: string[];
   series: LineSeries[];
   granularity: Granularity;
@@ -140,25 +137,21 @@ export function MultiLine({ keys, series, granularity, height = 260, yFormat, ar
 }) {
   const [ref, { width }] = useSize<HTMLDivElement>();
   const fmt = useFmt();
+  const fillId = useSvgId("ml");
   const [hover, setHover] = useState<number | null>(null);
   const f = yFormat ?? ((v: number) => fmt.compact(v));
   const direct = series.length > 1 && series.length <= 5;
-  const pad = { l: 44, r: direct ? 96 : 10, t: 12, b: 26 };
+  const height = fixedH ?? chartHeight(width);
+  const { max, ticks } = niceTicks(Math.max(0, ...series.flatMap((s) => s.values)));
+  const tickLabels = ticks.map(f);
+  const pad = { l: yPad(tickLabels), r: direct ? 96 : 10, t: 12, b: 26 };
   const w = Math.max(0, width - pad.l - pad.r);
   const h = height - pad.t - pad.b;
-  const max = niceAxis(Math.max(1e-9, ...series.flatMap((s) => s.values)));
   const n = keys.length;
   const x = (i: number) => pad.l + (n <= 1 ? w / 2 : (i / (n - 1)) * w);
   const y = (v: number) => pad.t + h - (v / max) * h;
-  // As many date labels as fit without touching (about 6.5 px per character at the axis size).
-  const labelPx = (keys[0] ? shortKey(keys[0], granularity).length : 6) * 6.5 + 14;
-  // The first label is left-aligned, the rest centred: neighbours need 1.5 label widths between them.
-  const labelEvery = n <= 1 ? 1 : Math.max(1, Math.ceil((1.5 * labelPx * (n - 1)) / Math.max(1, w)));
-  const onMove = (e: React.PointerEvent<SVGRectElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const i = n <= 1 ? 0 : Math.round(((e.clientX - r.left) / r.width) * (n - 1));
-    setHover(Math.max(0, Math.min(n - 1, i)));
-  };
+  const xl = placeXLabels(n, x, timeLabeler(keys, granularity), pad.l, pad.l + w);
+  const single = series.length === 1 ? series[0] : undefined;
   // Keep end labels from overlapping: sort by end value and push apart.
   const ends = useMemo(() => {
     if (!direct) return [];
@@ -168,36 +161,30 @@ export function MultiLine({ keys, series, granularity, height = 260, yFormat, ar
   }, [series, n, max, h]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="chart" ref={ref} style={{ height }}>
-      {width > 0 && (
+      {width > 0 && n > 0 && (
         <svg width={width} height={height} role="img" aria-label={`${valueLabel} over time`}>
-          {axisFracs(max).map((t) => (
-            <g key={t}>
-              <line x1={pad.l} x2={pad.l + w} y1={y(t * max)} y2={y(t * max)} className="grid" />
-              <text x={pad.l - 8} y={y(t * max) + 4} className="axis" textAnchor="end">{f(t * max)}</text>
-            </g>
-          ))}
+          {single && <defs><AreaWash id={fillId} color={single.color} /></defs>}
+          <YGrid ticks={ticks} labels={tickLabels} x0={pad.l} x1={pad.l + w} y={y} />
           {series.map((s) => {
-            const d = s.values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+            const d = linePath(s.values, x, y);
             return (
               <g key={s.id}>
-                {area && series.length === 1 && n > 1 && <path d={`${d}L${x(n - 1)},${pad.t + h}L${x(0)},${pad.t + h}Z`} fill={s.color} opacity={0.12} />}
-                <path d={d} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+                {area && single && n > 1 && <path d={`${d}L${x(n - 1)},${pad.t + h}L${x(0)},${pad.t + h}Z`} fill={`url(#${fillId})`} />}
+                <path d={d} fill="none" stroke={s.color} strokeWidth={LINE_W} strokeLinejoin="round" strokeLinecap="round" />
               </g>
             );
           })}
           {ends.map(({ s, y: ly }) => (
             <text key={s.id} x={pad.l + w + 8} y={ly + 4} className="axis line-label">{s.name.length > 13 ? s.name.slice(0, 12) + "…" : s.name}</text>
           ))}
-          {keys.map((k, i) => i % labelEvery === 0 && (
-            <text key={k} x={x(i)} y={height - 6} className="axis" textAnchor={i === 0 ? "start" : "middle"}>{shortKey(k, granularity)}</text>
-          ))}
+          <XLabels labels={xl} y={height - 7} hover={hover} />
           {hover !== null && (
             <g>
-              <line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={pad.t + h} className="cursor" />
-              {series.map((s) => <circle key={s.id} cx={x(hover)} cy={y(s.values[hover] ?? 0)} r={4} fill={s.color} stroke="var(--card)" strokeWidth={2} />)}
+              <Crosshair x={x(hover)} y0={pad.t} y1={pad.t + h} />
+              {series.map((s) => <Dot key={s.id} cx={x(hover)} cy={y(s.values[hover] ?? 0)} color={s.color} />)}
             </g>
           )}
-          <rect x={pad.l} y={pad.t} width={w} height={h} fill="transparent" onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)} />
+          <rect x={pad.l} y={pad.t} width={w} height={h} fill="transparent" onPointerMove={(e) => setHover(pointAt(e, n))} onPointerDown={(e) => setHover(pointAt(e, n))} onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)} />
         </svg>
       )}
       {hover !== null && keys[hover] && (
@@ -208,20 +195,20 @@ export function MultiLine({ keys, series, granularity, height = 260, yFormat, ar
             <>
               <div className="tip-t">{fmt.dateKey(keys[hover], granularity)}</div>
               {series.slice().sort((a, b) => (b.values[hover] ?? 0) - (a.values[hover] ?? 0)).slice(0, 10).map((s) => (
-                <div className="tip-r" key={s.id}><span>{series.length > 1 && <i className="tip-dot" style={{ background: s.color }} />}{series.length > 1 ? s.name : valueLabel}</span><b>{f(s.values[hover] ?? 0)}</b></div>
+                <div className="tip-r" key={s.id}><span>{series.length > 1 && <Key color={s.color} line />}{series.length > 1 ? s.name : valueLabel}</span><b>{f(s.values[hover] ?? 0)}</b></div>
               ))}
             </>
           ),
         }} />
       )}
-      {n === 0 && <div className="chart-empty">Nothing in this period</div>}
+      {n === 0 && <ChartEmpty />}
     </div>
   );
 }
 
 /* ------------------------------------------------------------ stacked area */
 
-export function StackedArea({ keys, layers, granularity, height = 280, yFormat, totalLabel = "Total" }: {
+export function StackedArea({ keys, layers, granularity, height: fixedH, yFormat, totalLabel = "Total" }: {
   keys: string[];
   layers: { id: string; label: string; color: string; values: number[] }[];
   granularity: Granularity;
@@ -233,43 +220,37 @@ export function StackedArea({ keys, layers, granularity, height = 280, yFormat, 
   const fmt = useFmt();
   const [hover, setHover] = useState<number | null>(null);
   const f = yFormat ?? ((v: number) => fmt.compact(v));
-  const pad = { l: 44, r: 10, t: 12, b: 26 };
-  const w = Math.max(0, width - pad.l - pad.r);
-  const h = height - pad.t - pad.b;
+  const height = fixedH ?? chartHeight(width);
   const n = keys.length;
   const totals = keys.map((_, i) => layers.reduce((a, l) => a + (l.values[i] ?? 0), 0));
-  const max = niceAxis(Math.max(1e-9, ...totals));
+  const { max, ticks } = niceTicks(Math.max(0, ...totals));
+  const tickLabels = ticks.map(f);
+  const pad = { l: yPad(tickLabels), r: 10, t: 12, b: 26 };
+  const w = Math.max(0, width - pad.l - pad.r);
+  const h = height - pad.t - pad.b;
   const x = (i: number) => pad.l + (n <= 1 ? w / 2 : (i / (n - 1)) * w);
   const y = (v: number) => pad.t + h - (v / max) * h;
-  const labelEvery = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(w / 80))));
+  const xl = placeXLabels(n, x, timeLabeler(keys, granularity), pad.l, pad.l + w);
   const base = new Array(n).fill(0) as number[];
   const paths = layers.map((l) => {
     const lo = base.slice();
     const hi = lo.map((b, i) => b + (l.values[i] ?? 0));
     for (let i = 0; i < n; i++) base[i] = hi[i]!;
-    const top = hi.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+    const top = linePath(hi, x, y);
     const bottom = lo.map((_v, i) => `L${x(n - 1 - i).toFixed(1)},${y(lo[n - 1 - i]!).toFixed(1)}`).join("");
-    return { l, d: `${top}${bottom}Z` };
+    return { l, d: `${top}${bottom}Z`, top };
   });
-  const onMove = (e: React.PointerEvent<SVGRectElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const i = n <= 1 ? 0 : Math.round(((e.clientX - r.left) / r.width) * (n - 1));
-    setHover(Math.max(0, Math.min(n - 1, i)));
-  };
   return (
     <div className="chart" ref={ref} style={{ height }}>
-      {width > 0 && (
+      {width > 0 && n > 0 && (
         <svg width={width} height={height} role="img" aria-label="Stacked area chart">
-          {[0, 0.5, 1].map((t) => (
-            <g key={t}>
-              <line x1={pad.l} x2={pad.l + w} y1={y(t * max)} y2={y(t * max)} className="grid" />
-              <text x={pad.l - 8} y={y(t * max) + 4} className="axis" textAnchor="end">{f(t * max)}</text>
-            </g>
-          ))}
-          {paths.map(({ l, d }) => <path key={l.id} d={d} fill={l.color} stroke="var(--card)" strokeWidth={0.8} opacity={0.92} />)}
-          {keys.map((k, i) => i % labelEvery === 0 && <text key={k} x={x(i)} y={height - 6} className="axis" textAnchor={i === 0 ? "start" : "middle"}>{shortKey(k, granularity)}</text>)}
-          {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={pad.t + h} className="cursor" />}
-          <rect x={pad.l} y={pad.t} width={w} height={h} fill="transparent" onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)} />
+          <YGrid ticks={ticks} labels={tickLabels} x0={pad.l} x1={pad.l + w} y={y} />
+          {paths.map(({ l, d }) => <path key={l.id} d={d} fill={l.color} fillOpacity={0.88} />)}
+          {/* 2px surface gap between bands, drawn on each band's top edge */}
+          {paths.map(({ l, top }) => <path key={"e" + l.id} d={top} fill="none" stroke="var(--card)" strokeWidth={2} strokeLinejoin="round" />)}
+          <XLabels labels={xl} y={height - 7} hover={hover} />
+          {hover !== null && <Crosshair x={x(hover)} y0={pad.t} y1={pad.t + h} />}
+          <rect x={pad.l} y={pad.t} width={w} height={h} fill="transparent" onPointerMove={(e) => setHover(pointAt(e, n))} onPointerDown={(e) => setHover(pointAt(e, n))} onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)} />
         </svg>
       )}
       {hover !== null && keys[hover] && (
@@ -279,14 +260,14 @@ export function StackedArea({ keys, layers, granularity, height = 280, yFormat, 
             <>
               <div className="tip-t">{fmt.dateKey(keys[hover], granularity)}</div>
               {layers.slice().reverse().filter((l) => (l.values[hover] ?? 0) > 0).map((l) => (
-                <div className="tip-r" key={l.id}><span><i className="tip-dot" style={{ background: l.color }} />{l.label}</span><b>{f(l.values[hover] ?? 0)}</b></div>
+                <div className="tip-r" key={l.id}><span><Key color={l.color} />{l.label}</span><b>{f(l.values[hover] ?? 0)}</b></div>
               ))}
               <div className="tip-r muted"><span>{totalLabel}</span><b>{f(totals[hover]!)}</b></div>
             </>
           ),
         }} />
       )}
-      {n === 0 && <div className="chart-empty">Nothing in this period</div>}
+      {n === 0 && <ChartEmpty />}
     </div>
   );
 }
@@ -304,14 +285,12 @@ export interface XYPoint {
 }
 
 /** Scatter on log-log axes (counts spanning 1 to 10,000 are unreadable on linear ones). */
-export function XYScatter({ points, xLabel, yLabel, height = 340, yFormat }: { points: XYPoint[]; xLabel: string; yLabel: string; height?: number; yFormat?: (v: number) => string }) {
+export function XYScatter({ points, xLabel, yLabel, height: fixedH, yFormat }: { points: XYPoint[]; xLabel: string; yLabel: string; height?: number; yFormat?: (v: number) => string }) {
   const [ref, { width }] = useSize<HTMLDivElement>();
   const fmt = useFmt();
   const [hover, setHover] = useState<number | null>(null);
   const f = yFormat ?? ((v: number) => fmt.compact(v));
-  const pad = { l: 48, r: 14, t: 12, b: 38 };
-  const w = Math.max(0, width - pad.l - pad.r);
-  const h = height - pad.t - pad.b;
+  const height = fixedH ?? chartHeight(width, { min: 280, max: 380, ratio: 0.34 });
   const lx = (v: number) => Math.log10(Math.max(1, v));
   // Axis ends on the next 1/2/5 tick so the top and right gridlines are labelled.
   const logEnd = (v: number) => {
@@ -319,18 +298,36 @@ export function XYScatter({ points, xLabel, yLabel, height = 340, yFormat }: { p
     const n = Math.max(1, v) / p;
     return Math.max(1, Math.log10((n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p));
   };
-  const xMax = logEnd(Math.max(1, ...points.map((p) => p.x)));
-  const yMax = logEnd(Math.max(1, ...points.map((p) => p.y)));
-  const X = (v: number) => pad.l + (lx(v) / xMax) * w;
-  const Y = (v: number) => pad.t + h - (lx(v) / yMax) * h;
-  // 1, 2, 5, 10, 20, 50... when the axis spans under three decades, else powers of ten.
-  const decades = (m: number) => {
-    const out: number[] = [];
-    for (let i = 0; i <= Math.floor(m); i++) for (const k of m <= 3 ? [1, 2, 5] : [1]) if (Math.log10(k * 10 ** i) <= m + 1e-9) out.push(k * 10 ** i);
-    const end = Math.round(10 ** m);
-    if (out[out.length - 1] !== end) out.push(end);
-    return out;
+  // Axis starts on the 1/2/5 tick at or below the smallest value, so the plot isn't half empty.
+  const logStart = (v: number) => {
+    const p = 10 ** Math.floor(Math.log10(Math.max(1, v)));
+    const n = Math.max(1, v) / p;
+    return Math.log10((n >= 5 ? 5 : n >= 2 ? 2 : 1) * p);
   };
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const xMin = points.length ? logStart(Math.min(...xs)) : 0;
+  const yMin = points.length ? logStart(Math.min(...ys)) : 0;
+  const xMax = Math.max(xMin + 1, logEnd(Math.max(1, ...xs)));
+  const yMax = Math.max(yMin + 1, logEnd(Math.max(1, ...ys)));
+  // 1, 2, 5, 10, 20, 50... when the axis spans under three decades, else powers of ten.
+  function decades(lo: number, hi: number) {
+    const out: number[] = [];
+    const fine = hi - lo <= 3;
+    for (let i = Math.floor(lo); i <= Math.ceil(hi); i++) for (const k of fine ? [1, 2, 5] : [1]) {
+      const v = k * 10 ** i;
+      const l = Math.log10(v);
+      if (l >= lo - 1e-9 && l <= hi + 1e-9) out.push(v);
+    }
+    return out;
+  }
+  const yTicks = decades(yMin, yMax);
+  const xTicks = decades(xMin, xMax);
+  const pad = { l: yPad(yTicks.map(f)), r: 14, t: 12, b: 40 };
+  const w = Math.max(0, width - pad.l - pad.r);
+  const h = height - pad.t - pad.b;
+  const X = (v: number) => pad.l + ((lx(v) - xMin) / (xMax - xMin)) * w;
+  const Y = (v: number) => pad.t + h - ((lx(v) - yMin) / (yMax - yMin)) * h;
   // Name the biggest points, skipping any label that would overlap one already placed.
   const labelled = useMemo(() => {
     const placed: { x: number; y: number; w: number }[] = [];
@@ -363,22 +360,23 @@ export function XYScatter({ points, xLabel, yLabel, height = 340, yFormat }: { p
     <div className="chart" ref={ref} style={{ height }}>
       {width > 0 && (
         <svg width={width} height={height} role="img" aria-label={`${yLabel} against ${xLabel}`}>
-          {decades(yMax).map((d) => (
+          {yTicks.map((d, i) => (
             <g key={"y" + d}>
-              <line x1={pad.l} x2={pad.l + w} y1={Y(d)} y2={Y(d)} className="grid" />
-              <text x={pad.l - 8} y={Y(d) + 4} className="axis" textAnchor="end">{f(d)}</text>
+              <line x1={pad.l} x2={pad.l + w} y1={Math.round(Y(d)) + 0.5} y2={Math.round(Y(d)) + 0.5} className={i === 0 ? "grid base" : "grid"} />
+              <text x={pad.l - 8} y={Y(d) + 3.5} className="axis" textAnchor="end">{f(d)}</text>
             </g>
           ))}
-          {decades(xMax).map((d) => (
+          {xTicks.map((d, i) => (
             <g key={"x" + d}>
-              <line x1={X(d)} x2={X(d)} y1={pad.t} y2={pad.t + h} className="grid" />
+              <line x1={Math.round(X(d)) + 0.5} x2={Math.round(X(d)) + 0.5} y1={pad.t} y2={pad.t + h} className={i === 0 ? "grid base" : "grid"} />
               <text x={X(d)} y={pad.t + h + 16} className="axis" textAnchor="middle">{fmt.compact(d)}</text>
             </g>
           ))}
-          <text x={pad.l + w / 2} y={height - 4} className="axis" textAnchor="middle">{xLabel} (log scale)</text>
-          {points.map((p, i) => (
-            <circle key={p.id} cx={X(p.x)} cy={Y(p.y)} r={hover === i ? 6 : 4} fill="var(--accent)" fillOpacity={hover === i ? 1 : 0.55} stroke="var(--card)" strokeWidth={1.5} />
+          <text x={pad.l + w / 2} y={height - 4} className="axis-title" textAnchor="middle">{xLabel} (log scale)</text>
+          {points.map((p, i) => hover !== i && (
+            <circle key={p.id} cx={X(p.x)} cy={Y(p.y)} r={4} fill="var(--accent)" fillOpacity={0.7} stroke="var(--card)" strokeWidth={2} />
           ))}
+          {hover !== null && points[hover] && <Dot cx={X(points[hover].x)} cy={Y(points[hover].y)} color="var(--accent)" r={6} />}
           {points.map((p) => labelled.has(p.id) && (
             <text key={"l" + p.id} x={X(p.x) + 7} y={Y(p.y) + 4} className="axis strong">{p.label.length > 16 ? p.label.slice(0, 15) + "…" : p.label}</text>
           ))}
@@ -387,7 +385,7 @@ export function XYScatter({ points, xLabel, yLabel, height = 340, yFormat }: { p
         </svg>
       )}
       {hover !== null && points[hover] && <TipBox width={width} tip={{ x: X(points[hover].x), y: Math.max(0, Y(points[hover].y) - 10), content: points[hover].tip }} />}
-      {points.length === 0 && <div className="chart-empty">Nothing in this period</div>}
+      {points.length === 0 && <ChartEmpty />}
     </div>
   );
 }
@@ -412,7 +410,7 @@ export function StreamsCanvas({ ts, ms, artist, artistName, colorOf, height = 42
   const fmt = useFmt();
   const { accent } = useSettings();
   const [hover, setHover] = useState<{ x: number; y: number; i: number } | null>(null);
-  const pad = { l: 44, r: 10, t: 8, b: 26 };
+  const pad = { l: yPad([fmt.hour(0)]), r: 10, t: 8, b: 26 };
   const w = Math.max(0, width - pad.l - pad.r);
   const h = height - pad.t - pad.b;
   const n = ts.length;
@@ -474,13 +472,13 @@ export function StreamsCanvas({ ts, ms, artist, artistName, colorOf, height = 42
           <svg width={width} height={height} style={{ position: "absolute", inset: 0 }} aria-hidden="true">
             {[0, 6, 12, 18, 24].map((hr) => (
               <g key={hr}>
-                <line x1={pad.l} x2={pad.l + w} y1={pad.t + (hr / 24) * h} y2={pad.t + (hr / 24) * h} className="grid" />
+                <line x1={pad.l} x2={pad.l + w} y1={Math.round(pad.t + (hr / 24) * h) + 0.5} y2={Math.round(pad.t + (hr / 24) * h) + 0.5} className="grid" />
                 <text x={pad.l - 8} y={pad.t + (hr / 24) * h + 4} className="axis" textAnchor="end">{fmt.hour(hr % 24)}</text>
               </g>
             ))}
             {years.map((y) => (
               <g key={y.label}>
-                <line x1={y.x} x2={y.x} y1={pad.t} y2={pad.t + h} className="grid" />
+                <line x1={Math.round(y.x) + 0.5} x2={Math.round(y.x) + 0.5} y1={pad.t} y2={pad.t + h} className="grid" />
                 <text x={y.x} y={height - 6} className="axis" textAnchor="middle">{y.label}</text>
               </g>
             ))}
@@ -505,7 +503,7 @@ export function StreamsCanvas({ ts, ms, artist, artistName, colorOf, height = 42
           ),
         }} />
       )}
-      {n === 0 && <div className="chart-empty">Nothing in this period</div>}
+      {n === 0 && <ChartEmpty />}
     </div>
   );
 }
@@ -581,7 +579,7 @@ export function BarRace({ frames, label, sub, colorOf, topN, frameMs, granularit
   const labelW = Math.min(170, Math.max(90, width * 0.26));
   const barMax = Math.max(0, width - labelW - 70);
   const frameKey = (t > 0.5 ? B : A)?.key;
-  if (!frames.length) return <div className="chart" style={{ height: 120 }}><div className="chart-empty">Nothing in this period</div></div>;
+  if (!frames.length) return <div className="chart" style={{ height: 120 }}><ChartEmpty /></div>;
   return (
     <div className="race">
       <div className="race-ctl">
@@ -603,7 +601,7 @@ export function BarRace({ frames, label, sub, colorOf, topN, frameMs, granularit
                 <g key={b.id} transform={`translate(0 ${y.toFixed(2)})`} opacity={b.rank > topN - 0.5 ? Math.max(0, topN + 0.5 - b.rank) : 1}>
                   <text x={labelW - 10} y={rowH / 2 - (s ? 2 : -4)} textAnchor="end" className="race-name">{trim(label(b.id), (labelW - 14) / 7.4)}</text>
                   {s && <text x={labelW - 10} y={rowH / 2 + 10} textAnchor="end" className="axis">{trim(s, (labelW - 14) / 6.6)}</text>}
-                  <rect x={labelW} y={3} width={bw} height={rowH - 6} rx={4} fill={colorOf(b.id)} />
+                  <path d={hbarPath(labelW, 4, bw, rowH - 8)} fill={colorOf(b.id)} />
                   <text x={labelW + bw + 8} y={rowH / 2 + 4} className="axis strong num">{fmt.num(b.value)}</text>
                 </g>
               );

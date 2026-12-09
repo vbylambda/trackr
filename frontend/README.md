@@ -27,6 +27,7 @@ the live-update path is exercised. Settings → Data → "Add play" does the sam
 | `src/data/demo.ts`, `synth.ts`, `sqljs-adapter.ts` | Browser demo |
 | `src/data/tauri-source.ts` | Desktop wiring over `desktop/src/backend.ts` (see the comment at its top) |
 | `src/state/` | Settings (accent maths, persistence), data/query cache, hash router |
+| `src/charts/kit.tsx` | The shared chart kit: y ticks, gridlines, bar shapes, area wash, crosshair, hover dots, x labels, colour keys. Every chart draws through it, so change the look here |
 | `src/charts/charts.tsx` | Hand-written SVG charts: time series, bars, radial clock, weekday×hour, calendar, sparkline |
 | `src/charts/insight-charts.tsx` | Categorical-colour charts: coloured bars, multi-line, stacked area, log-log scatter, canvas scatter of every stream, bar chart race |
 | `src/pages/` | Home, Top, Stats, Insights (Records/Habits/Months/Charts/Race), Streams (edit/delete with undo), Artist/Track/Album detail, Settings, Onboarding |

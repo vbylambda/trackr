@@ -430,7 +430,7 @@ function TopArtistPerMonth({ range, by }: { range: DateRange; by: RankBy }) {
     tip: m.entity ? (
       <>
         <div className="tip-t">{monthLabel(m.month)}</div>
-        <div className="tip-r"><span><i className="tip-dot" style={{ background: color(m.entity.key) }} />{m.entity.name}</span><b>{val(m, by, fmt)} {unit(by)}</b></div>
+        <div className="tip-r"><span><i className="key" style={{ background: color(m.entity.key) }} />{m.entity.name}</span><b>{val(m, by, fmt)} {unit(by)}</b></div>
         <div className="tip-r muted"><span>Share of the month</span><b>{fmt.pct(by === "plays" ? m.plays / Math.max(1, m.totalPlays) : m.ms / Math.max(1, m.totalMs))}</b></div>
       </>
     ) : <div className="tip-t">{monthLabel(m.month)}: no streams</div>,
@@ -440,7 +440,7 @@ function TopArtistPerMonth({ range, by }: { range: DateRange; by: RankBy }) {
     <ICard wide title="Top artist each month" loading={q.loading && !!q.data}
       note={<p className="chart-note">Bar height is how much you played that month's #1 artist; colour shows who it was.</p>}>
       {q.data ? <>
-        <ColorBars data={bars} height={260} yLabel={`Top artist ${unit(by)} per month`} />
+        <ColorBars data={bars} granularity="month" yLabel={`Top artist ${unit(by)} per month`} />
         <LegendRow items={order.slice(0, CATEGORICAL.length).map((k) => ({ label: data.find((m) => m.entity?.key === k)!.entity!.name, color: color(k), sub: `${months(k)} mo` }))} other={order.length > CATEGORICAL.length} />
       </> : <Skeleton h={260} />}
     </ICard>
@@ -466,7 +466,7 @@ function UnlikelyPerMonth({ range }: { range: DateRange }) {
     tip: m.entity ? (
       <>
         <div className="tip-t">{monthLabel(m.month)}</div>
-        <div className="tip-r"><span><i className="tip-dot" style={{ background: color(m.entity.key) }} />{m.entity.name}</span><b>z = {fmt.num(m.z, 1)}</b></div>
+        <div className="tip-r"><span><i className="key" style={{ background: color(m.entity.key) }} />{m.entity.name}</span><b>z = {fmt.num(m.z, 1)}</b></div>
         <div className="tip-r"><span>Streams that month</span><b>{fmt.num(m.plays)}</b></div>
         <div className="tip-r muted"><span>Their usual month</span><b>{fmt.num(m.mean, 1)} ± {fmt.num(m.sd, 1)}</b></div>
       </>
@@ -476,7 +476,7 @@ function UnlikelyPerMonth({ range }: { range: DateRange }) {
     <ICard wide title="Most unusual artist each month" loading={q.loading && !!q.data}
       note={<p className="chart-note">Height is the z-score: how many standard deviations above their own monthly average an artist was that month. Only artists averaging more than {settings.zMinAvg} stream{settings.zMinAvg === 1 ? "" : "s"} a month over the period count.</p>}>
       {q.data ? <>
-        <ColorBars data={bars} height={240} yFormat={(v) => fmt.num(v, v < 10 ? 1 : 0)} yLabel="z-score of the most unusual artist per month" />
+        <ColorBars data={bars} granularity="month" yFormat={(v) => fmt.num(v, Number.isInteger(v) ? 0 : 1)} yLabel="z-score of the most unusual artist per month" />
         <LegendRow items={order.slice(0, CATEGORICAL.length).map((k) => ({ label: data.find((m) => m.entity?.key === k)!.entity!.name, color: color(k) }))} other={order.length > CATEGORICAL.length} />
       </> : <Skeleton h={240} />}
     </ICard>
@@ -591,7 +591,9 @@ function Race({ range, by }: { range: DateRange; by: RankBy }) {
     if (!data) return () => CATEGORICAL[0]!;
     const score = new Map<number, number>();
     data.frames.forEach((f) => f.ids.forEach((id, r) => score.set(id, (score.get(id) ?? 0) + (settings.raceTopN - r))));
-    const order = [...score].sort((a, b) => b[1] - a[1]).map(([id]) => String(id));
+    // The final standings get colours first (it's the frame the chart opens on), then the rest by how long they led.
+    const final = data.frames[data.frames.length - 1]?.ids ?? [];
+    const order = [...final, ...[...score].sort((a, b) => b[1] - a[1]).map(([id]) => id)].map(String);
     const cm = colorMap(order);
     return (id: number) => cm(String(id));
   }, [data, settings.raceTopN]);
