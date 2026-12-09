@@ -284,7 +284,7 @@ function DailyCard({ range, by, label }: { range: { from?: string; to?: string }
   }));
   return (
     <Card className="m-daily" title={`Daily · ${label}`}>
-      {q.data ? <Bars data={data} height={170} valueLabel={(v) => fmt.num(v)} /> : <Skeleton h={170} />}
+      {q.data ? <Bars data={data} height={200} valueLabel={(v) => fmt.num(v)} /> : <Skeleton h={200} />}
     </Card>
   );
 }
