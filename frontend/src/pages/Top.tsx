@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Header } from "../components/Shell";
-import { Card, Empty, Segmented, SkeletonRows } from "../components/ui";
+import { Card, Empty, Segmented, Skeleton, SkeletonRows } from "../components/ui";
 import { Podium, RankGrid, RankList, links, type RankItem } from "../components/RankList";
 import { Icon } from "../components/Icon";
 import { useData, useQuery } from "../state/data";
@@ -9,7 +9,8 @@ import { useSettings } from "../state/settings";
 import { useFmt } from "../lib/format";
 import { periodLabel } from "../lib/period";
 import { usePeriod, usePrevRanks } from "./common";
-import { MultiLine, colorMap } from "../charts/insight-charts";
+import { colorMap } from "../charts/insight-charts";
+import { RankLines, type RankLineSeries } from "../charts/charts";
 import type { DateRange, Granularity, RankBy } from "../data/types";
 
 type Kind = "artists" | "tracks" | "albums";
@@ -46,6 +47,10 @@ export function Top() {
   }, [done, q.loading, items.length]);
 
   const count = totals.data ? (kind === "artists" ? totals.data.artists : kind === "tracks" ? totals.data.tracks : totals.data.albums) : null;
+  // The chart's colours, repeated as a small mark by each charted row, so the two read as one.
+  const charted = items.length > 1 ? items.slice(0, settings.cumulativeTopN) : [];
+  const markColor = colorMap(charted.map((i) => i.id));
+  const marks = Object.fromEntries(charted.map((i) => [i.id, markColor(i.id)]));
   const showPodium = settings.podium && settings.topView === "list" && items.length >= 3;
   return (
     <>
@@ -62,7 +67,7 @@ export function Top() {
           <Segmented size="sm" label="View" value={settings.topView} onChange={(v) => set("topView", v)}
             options={[{ value: "list", label: <Icon name="list" size={15} />, title: "List" }, { value: "grid", label: <Icon name="grid" size={15} />, title: "Grid" }]} />
         </div>
-        {items.length > 1 && <Cumulative kind={kind} ids={items.slice(0, settings.cumulativeTopN).map((i) => i.id)} names={items.slice(0, settings.cumulativeTopN).map((i) => i.name)} range={range} by={by} />}
+        {items.length > 1 && <Cumulative kind={kind} items={items.slice(0, settings.cumulativeTopN)} range={range} by={by} />}
         <Card pad={false} className="top-card" loading={q.loading && !!q.data}>
           {q.data === undefined ? <div className="pad"><SkeletonRows n={10} /></div>
             : items.length === 0 ? <Empty title="No plays in this period">Try a longer period.</Empty>
@@ -70,7 +75,7 @@ export function Top() {
             : (
               <>
                 {showPodium && <Podium items={items.slice(0, 3)} by={by} />}
-                <RankList items={showPodium ? items.slice(3) : items} offset={showPodium ? 3 : 0} by={by} showMove={!!prev} maxValue={items[0] ? (by === "plays" ? items[0].plays : items[0].ms) : undefined} />
+                <RankList marks={marks} items={showPodium ? items.slice(3) : items} offset={showPodium ? 3 : 0} by={by} showMove={!!prev} maxValue={items[0] ? (by === "plays" ? items[0].plays : items[0].ms) : undefined} />
               </>
             )}
           <div ref={sentinel} className="sentinel">{!done && q.data && <span className="muted">Loading more…</span>}</div>
@@ -80,12 +85,14 @@ export function Top() {
   );
 }
 
-/** Cumulative streams/minutes of the current top items across the period, one line each. */
-function Cumulative({ kind, ids, names, range, by }: { kind: Kind; ids: string[]; names: string[]; range: DateRange; by: RankBy }) {
+/** How the current top items built up over the period: running total (or per period), one line each. */
+function Cumulative({ kind, items, range, by }: { kind: Kind; items: { id: string; name: string; image: string | null; round?: boolean }[]; range: DateRange; by: RankBy }) {
   const { source } = useData();
   const { settings } = useSettings();
   const fmt = useFmt();
   const [open, setOpen] = useState(true);
+  const [cum, setCum] = useState(true);
+  const ids = items.map((i) => i.id);
   const ek = kind === "artists" ? "artist" : kind === "tracks" ? "track" : "album";
   const q = useQuery(["cumulative", ek, ids, range, settings.weekStart], async () => {
     const ins = await source.stats.insights();
@@ -95,15 +102,25 @@ function Cumulative({ kind, ids, names, range, by }: { kind: Kind; ids: string[]
     return { g, data: ins.itemSeries(ek, ids, range, g, settings.weekStart) };
   }, open);
   const color = colorMap(ids);
-  const series = (q.data?.data.series ?? []).map((s) => {
-    let acc = 0;
-    const id = ids[s.keyIndex] ?? s.entity.key;
-    return { id, name: names[s.keyIndex] ?? s.entity.name, color: color(id), values: (by === "plays" ? s.plays : s.ms.map((m) => m / 60_000)).map((v) => (acc += v)) };
+  const series: RankLineSeries[] = (q.data?.data.series ?? []).map((s) => {
+    const it = items[s.keyIndex];
+    const id = it?.id ?? s.entity.key;
+    return { id, name: it?.name ?? s.entity.name, image: it?.image ?? null, round: it?.round, color: color(id), values: by === "plays" ? s.plays : s.ms.map((m) => m / 60_000) };
   });
+  const g = q.data?.g ?? "day";
+  // Header summary, like the detail pages: who leads, and by how much.
+  const totals = series.map((s) => ({ s, t: s.values.reduce((a, b) => a + b, 0) })).sort((a, b) => b.t - a.t);
+  const lead = totals.length > 1 ? totals[0]!.t - totals[1]!.t : 0;
   return (
-    <Card title={`Cumulative ${by === "plays" ? "streams" : "minutes"}: top ${ids.length}`} className="chart-card cum-card" loading={q.loading && !!q.data}
-      action={<button className="link-btn" onClick={() => setOpen((o) => !o)} aria-expanded={open}><Icon name={open ? "up" : "down"} size={13} /> {open ? "Hide" : "Show"}</button>}>
-      {open && (q.data ? <MultiLine keys={q.data.data.keys} series={series} granularity={q.data.g} height={240} valueLabel={by === "plays" ? "Streams" : "Minutes"} yFormat={(v) => fmt.compact(v)} /> : <div className="skel" style={{ height: 240, display: "block" }} />)}
+    <Card className="chart-card wide history-card cum-card" loading={q.loading && !!q.data}
+      title={<>How the top {items.length} got there{open && totals[0] && <span className="history-meta"><b>{totals[0].s.name}</b> leads by <b>{fmt.num(lead)}</b> {by === "plays" ? "streams" : "min"}</span>}</>}
+      action={
+        <span className="cum-actions">
+          {open && <Segmented size="sm" label="Chart" value={cum ? "total" : "per"} onChange={(v) => setCum(v === "total")} options={[{ value: "total", label: "Running total" }, { value: "per", label: `Per ${g}` }]} />}
+          <button className="link-btn" onClick={() => setOpen((o) => !o)} aria-expanded={open}><Icon name={open ? "up" : "down"} size={13} /> {open ? "Hide" : "Show"}</button>
+        </span>
+      }>
+      {open && (q.data ? <RankLines keys={q.data.data.keys} series={series} by={by} granularity={g} cumulative={cum} /> : <Skeleton h={260} />)}
     </Card>
   );
 }
