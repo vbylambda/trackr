@@ -64,6 +64,9 @@ export interface Settings {
   cumulativeTopN: 3 | 5 | 8;
   /** Ask before deleting a single stream (bulk deletes always ask). */
   confirmSingleDelete: boolean;
+  // System (desktop)
+  /** Closing the window hides Trackr in the tray instead of quitting. */
+  closeToTray: boolean;
 }
 
 /** Trackr always uses UK time (BST included), whatever the device says. */
@@ -132,6 +135,7 @@ export const DEFAULTS: Settings = {
   raceFrameMs: 700,
   cumulativeTopN: 5,
   confirmSingleDelete: true,
+  closeToTray: false,
 };
 
 export const GROUPS: Record<string, (keyof Settings)[]> = {

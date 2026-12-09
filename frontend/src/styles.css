@@ -532,6 +532,8 @@ input[type="range"] { width: 180px; accent-color: var(--accent); }
 .meter i { display: block; height: 100%; background: var(--accent); }
 .gaps { display: grid; gap: 6px; font-size: 0.84rem; color: var(--muted); }
 .gaps li { display: flex; align-items: center; gap: 8px; }
+.backup-list { display: grid; gap: 4px; max-height: 240px; overflow: auto; }
+.backup-list li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line, rgba(255,255,255,0.06)); font-size: 0.86rem; }
 
 /* ==========================================================================
    Search palette, onboarding, boot
@@ -780,4 +782,34 @@ input[type="range"] { width: 180px; accent-color: var(--accent); }
 .history-card .card-h h2 { flex-wrap: wrap; row-gap: 4px; }
 @media (max-width: 699px) {
   .history-meta { flex-basis: 100%; }
+}
+
+/* ================================================================ phone pass (Dec 8, 2026) */
+/* Weekday × hour on phones: days across, hours down. */
+.hh-grid.tall { grid-template-columns: 30px repeat(7, minmax(0, 1fr)); gap: 3px; }
+.hh-grid.tall .hh-c { aspect-ratio: auto; height: 18px; border-radius: 3px; }
+.hh-grid.tall .hh-x { text-align: center; }
+.hh-grid.tall .hh-y { font-size: 10px; }
+
+@media (max-width: 699px) {
+  /* iOS zooms into any field under 16 px when it gets focus. */
+  input, select, textarea, .input, .search-in input { font-size: 16px; }
+  .search-in { min-height: 40px; }
+  .anniv-badge { min-width: 56px; padding: 6px; }
+  .anniv-badge small { font-size: 0.6rem; }
+  .onb { padding: 22px 18px; }
+  .backup-list li { grid-template-columns: 1fr auto; }
+  .backup-list li > .muted { grid-column: 1; grid-row: 2; }
+  .backup-list li > .btn { grid-row: 1 / span 2; grid-column: 2; }
+}
+
+/* Touch screens: bigger hit areas without changing the layout. */
+@media (pointer: coarse) {
+  .link-btn, .see-all, .adv-btn { position: relative; }
+  .link-btn::after, .adv-btn::after { content: ""; position: absolute; inset: -12px -8px; }
+  .icon-btn.sm { width: 36px; height: 36px; }
+  input[type="checkbox"] { width: 22px; height: 22px; }
+  input[type="range"] { height: 32px; }
+  .hh-c:hover { transform: none; box-shadow: none; }
+  .hh-c.on { box-shadow: 0 0 0 2px var(--text); }
 }

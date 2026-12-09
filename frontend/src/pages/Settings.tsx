@@ -1,6 +1,6 @@
 import qrcode from "qrcode-generator";
 import { WEB_APP_URL } from "../data/types";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, useRef } from "react";
 import { Header } from "../components/Shell";
 import { Card, Segmented, Toggle } from "../components/ui";
 import { Icon } from "../components/Icon";
@@ -181,12 +181,16 @@ export function SettingsPage() {
           ) : null,
         },
         ...(source.simulatePlay ? [{ label: "Simulate a new play", desc: "Demo only: adds a play now so you can watch every screen update.", render: () => <button className="btn" onClick={() => source.simulatePlay!()}>Add play</button> }] : []),
-        { label: "Backup and restore", adv: true, render: () => <span className="muted small">Coming in phase 3</span> },
+        ...(source.backups || source.device ? [{
+          label: "Backup and restore", keys: "backup restore copy database download", full: true,
+          desc: source.backups ? "Backups are taken automatically before imports and upgrades, and on a schedule. Restoring backs up the current library first." : "Save a copy of this browser's library, or replace it with a copy from here or a desktop backup (stats-….db).",
+          render: () => <BackupPanel />,
+        }] : []),
       ],
     },
     {
       id: "cloud", title: "Sync server", icon: "link",
-      note: "Your own always-on server records plays every 15 minutes even when this PC is off, and keeps every device in step.",
+      note: "Your own always-on server records plays every 15 minutes even when your devices are off, and keeps every device in step: plays, stream edits and settings. Text size, density, background and the sidebar stay per device.",
       rows: [
         { label: "Server", keys: "cloud sync worker cloudflare devices always on", full: true, render: () => <CloudPanel /> },
       ],
@@ -194,18 +198,18 @@ export function SettingsPage() {
     {
       id: "spotify", title: "Spotify", icon: "link",
       rows: [
-        { label: "Connection", render: () => source.spotify ? <button className="btn" onClick={() => source.spotify!.connect()}>Connect</button> : <span className="muted small">Desktop app only</span> },
-        { label: "Sync every", keys: "poll interval", desc: "Only used when no sync server is connected.", render: slider("pollMinutes", 5, 60, 5, " min") },
+        { label: "Connection", render: () => source.spotify ? <button className="btn" onClick={() => source.spotify!.connect()}>Connect</button> : <span className="muted small">{source.kind === "web" ? "Connect to your sync server first" : "Desktop app only"}</span> },
+        ...(source.kind === "web" ? [] : [{ label: "Sync every", keys: "poll interval", desc: "Only used when no sync server is connected.", render: slider("pollMinutes", 5, 60, 5, " min") }]),
         { label: "Now playing refresh", desc: "How often to ask Spotify while the window is visible. It slows to 60 s when hidden.", adv: true, render: slider("nowPlayingSec", 3, 30, 1, " s") },
       ],
     },
-    {
-      id: "system", title: "System", icon: "settings",
+    ...(source.system ? [{
+      id: "system", title: "System", icon: "settings" as const,
       rows: [
-        { label: "Start with Windows", render: () => <span className="muted small">Coming in phase 3</span> },
-        { label: "Minimise to tray", render: () => <span className="muted small">Coming in phase 3</span> },
+        { label: "Start with Windows", desc: "Opens Trackr minimised when you sign in to Windows.", keys: "autostart startup login boot", render: () => <AutostartToggle /> },
+        { label: "Minimise to tray", desc: "Closing the window keeps Trackr running in the system tray, so now playing and sync carry on. Quit from the tray icon.", keys: "tray close background", render: tog("closeToTray") },
       ],
-    },
+    }] : []),
   ];
 
   const needle = q.trim().toLowerCase();
@@ -353,12 +357,91 @@ function DevicePanel() {
         </span>
       )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <button className="btn" onClick={() => source.device!.download().catch((e) => setMsg(String(e?.message ?? e)))}>Download database</button>
         <button className="btn" onClick={async () => {
           if (!confirm("Erase Trackr's data in this browser? Your sync server keeps everything; connect again to reload it.")) return;
           await source.device!.erase().catch((e) => setMsg(String(e?.message ?? e)));
         }}>Erase this device</button>
       </div>
+      {msg && <span className="small">{msg}</span>}
+    </div>
+  );
+}
+
+/** Reads and sets the Windows start-up entry (stored by Windows, so it isn't a normal setting). */
+function AutostartToggle() {
+  const { source } = useData();
+  const [nonce, setNonce] = useState(0);
+  const q = useQuery(["autostart", nonce], () => source.system!.autostart.get());
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+      {err && <span className="small muted">{err}</span>}
+      <Toggle checked={!!q.data} onChange={async (v) => {
+        setErr(null);
+        try { await source.system!.autostart.set(v); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+        setNonce((n) => n + 1);
+      }} />
+    </span>
+  );
+}
+
+/** Settings → Data → Backup and restore: the desktop's backup folder, or a file for the web app. */
+function BackupPanel() {
+  const { source } = useData();
+  const [nonce, setNonce] = useState(0);
+  const list = useQuery(["backups", nonce], async () => (source.backups ? source.backups.list() : null));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const run = async (f: () => Promise<unknown>, done?: string) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await f();
+      if (done) setMsg(done);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      setNonce((n) => n + 1);
+    }
+  };
+  const label = (path: string) => {
+    const m = /stats-\d+-([\w-]*)\.db$/.exec(path.replace(/\\/g, "/"));
+    const l = m?.[1] ?? "";
+    return ({ auto: "Automatic", manual: "Manual", "pre-import": "Before import", "pre-restore": "Before restore" } as Record<string, string>)[l] ?? (l.startsWith("pre-migrate") ? "Before upgrade" : l || "Backup");
+  };
+  return (
+    <div style={{ display: "grid", gap: 8 }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {source.backups && <button className="btn" disabled={busy} onClick={() => run(() => source.backups!.create(), "Backup saved.")}>Back up now</button>}
+        {source.device && (
+          <>
+            <button className="btn" disabled={busy} onClick={() => run(() => source.device!.download())}>Download a copy</button>
+            <button className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>Restore from file…</button>
+            <input ref={fileRef} type="file" accept=".db,.sqlite,application/vnd.sqlite3,application/octet-stream" hidden onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (!f || !confirm(`Replace this browser's library with ${f.name}? Plays from your sync server are pulled again afterwards.`)) return;
+              void run(() => source.device!.restore(f));
+            }} />
+          </>
+        )}
+      </div>
+      {list.data && list.data.length > 0 && (
+        <ul className="backup-list">
+          {list.data.map((b) => (
+            <li key={b.path}>
+              <span>{new Date(b.modifiedMs).toLocaleString()}</span>
+              <span className="muted small">{label(b.path)} · {(b.bytes / 1e6).toFixed(1)} MB</span>
+              <button className="btn sm" disabled={busy} onClick={() => {
+                if (!confirm(`Restore the backup from ${new Date(b.modifiedMs).toLocaleString()}? Your current library is backed up first, then Trackr reloads.`)) return;
+                void run(() => source.backups!.restore(b.path));
+              }}>Restore</button>
+            </li>
+          ))}
+        </ul>
+      )}
       {msg && <span className="small">{msg}</span>}
     </div>
   );

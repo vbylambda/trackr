@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { SettingsProvider, useSettings, type SettingsPersistence } from "./state/settings";
+import { useSettingsSync } from "./state/settings-sync";
 import { DataProvider, useData } from "./state/data";
 import { navigate, useRoute } from "./state/router";
 import { Sidebar, TabBar, SearchPalette } from "./components/Shell";
@@ -36,10 +37,13 @@ export default function App({ source, persistence }: { source: DataSource; persi
 
 function Shell() {
   const route = useRoute();
-  const { settings } = useSettings();
+  const { settings, patch } = useSettings();
+  if (import.meta.env.DEV) (window as unknown as { __settings: unknown }).__settings = { get: () => settings, patch }; // browser tests
   const { source, version } = useData();
   const [search, setSearch] = useState(false);
   const [hasData, setHasData] = useState<boolean | null>(null);
+  useSettingsSync(source);
+  useEffect(() => { void source.system?.setCloseToTray(settings.closeToTray).catch(() => {}); }, [source, settings.closeToTray]);
 
   // Re-checked on every data change, so the first sync or import replaces the welcome screen by itself.
   useEffect(() => { source.hasData().then(setHasData); }, [source, version]);

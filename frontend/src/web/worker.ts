@@ -7,7 +7,7 @@
  * heavy work (a 300k-play import, an Insights pass) never blocks the UI.
  */
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
-import { migrate, dataRevision, checkIntegrity } from "@core/db/schema";
+import { migrate, dataRevision, checkIntegrity, SCHEMA_VERSION } from "@core/db/schema";
 import { importExport, isAudioHistoryFile, type ExportFile } from "@core/importer/export-importer";
 import { uploadExportFiles } from "@core/cloud/sync";
 import { unzipSync, strFromU8 } from "fflate";
@@ -252,6 +252,8 @@ const api = {
   createPairingCode: () => (cloud ? cloud.createPairingCode() : Promise.reject(new Error("Not connected."))),
   listDevices: () => (cloud ? cloud.listDevices() : Promise.reject(new Error("Not connected."))),
   revokeDevice: (id: string) => (cloud ? cloud.revokeDevice(id) : Promise.reject(new Error("Not connected."))),
+  getSettings: async () => (cloud ? (await cloud.getSettings()).items : Promise.reject(new Error("Not connected."))),
+  putSettings: async (items: { key: string; value: string; updated_at: number }[]) => (cloud ? (await cloud.putSettings(items)).items : Promise.reject(new Error("Not connected."))),
   startSpotifySignIn: () => (cloud ? cloud.startSignIn() : Promise.reject(new Error("Not connected."))),
 
   /** Raw SQL for diagnostics and tests. Read-only statements only. */
@@ -275,6 +277,40 @@ const api = {
       sqlite: String(need(db).db.selectValue("SELECT sqlite_version()")),
       lastPullAt: sync.lastPullAt,
     };
+  },
+
+  /**
+   * Replaces this browser's library with a database file (a download from
+   * here, or a desktop backup). Checked in a scratch file first; the page
+   * reloads afterwards, which reopens and migrates it.
+   */
+  async restoreDatabase(bytes: Uint8Array, file = "/trackr.db") {
+    if (new TextDecoder().decode(bytes.subarray(0, 15)) !== "SQLite format 3") throw new Error("That file isn't a Trackr database.");
+    const copy = bytes.slice();
+    // Desktop backups can be in WAL mode, which this storage can't open: switch the header to rollback mode.
+    if (copy[18] === 2 || copy[19] === 2) { copy[18] = 1; copy[19] = 1; }
+    const p = need(pool);
+    const check = "/restore-check.db";
+    await p.importDb(check, copy);
+    try {
+      const t = new p.OpfsSAHPoolDb(check);
+      try {
+        const ok = String(t.selectValue("PRAGMA integrity_check"));
+        if (ok !== "ok") throw new Error(`That backup is damaged (${ok}).`);
+        if (!t.selectValue("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plays'")) throw new Error("That file isn't a Trackr database.");
+        if (Number(t.selectValue("PRAGMA user_version")) > SCHEMA_VERSION) throw new Error("That backup is from a newer Trackr. Update this device first.");
+      } finally {
+        t.close();
+      }
+    } finally {
+      await p.unlink(check);
+    }
+    await db?.close();
+    db = null;
+    stats = null;
+    edits = null;
+    await p.importDb(file, copy);
+    return true;
   },
 
   /** Closes and deletes a database file (tests, and "Reset this device"). */

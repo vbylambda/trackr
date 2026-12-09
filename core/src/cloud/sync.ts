@@ -1,3 +1,4 @@
+import { syncSharedMeta, type MetaSyncResult } from "./meta-share.js";
 import type { DbAdapter, Stmt } from "../db/adapter.js";
 import { kvGet } from "../db/schema.js";
 import { importExport, isAudioHistoryFile, stripExportText, type ExportFile, type ImportOptions, type ImportResult } from "../importer/export-importer.js";
@@ -56,6 +57,8 @@ export interface CloudPullResult {
   editsApplied: number;
   /** The server predates stream editing: edits stay on this device until it is redeployed. */
   editsUnsupported: boolean;
+  /** Shared artwork: received from / sent to the server in this sync. */
+  meta?: MetaSyncResult;
   exportsImported: { name: string; sha256: string }[];
   exportsFailed: { name: string; sha256: string; reason: string }[];
   importResult: ImportResult | null;
@@ -131,6 +134,14 @@ export async function pullFromCloud(db: DbAdapter, cloud: CloudClient, opts: Clo
   } catch (e) {
     await db.execute("INSERT INTO sync_log(at, fetched, inserted, error) VALUES (?, 0, 0, ?)", [now(), `Sync server: ${(e as Error).message ?? e}`]);
     throw e;
+  }
+
+  // Artwork other devices already looked up, and ours for them. Never fails the sync.
+  try {
+    out.meta = await syncSharedMeta(db, cloud, { now });
+  } catch (e) {
+    if (e instanceof CloudError && e.code === "offline") throw e;
+    console.error("Sharing artwork with the sync server failed; will retry", e);
   }
 
   if (opts.includeExports === false || pendingExports.size === 0) return out;

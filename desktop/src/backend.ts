@@ -5,6 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { open } from "@tauri-apps/plugin-dialog";
 import { readDir, readTextFile } from "@tauri-apps/plugin-fs";
 import { start, cancel, onUrl } from "@fabianlars/tauri-plugin-oauth";
+import { enable as autostartEnable, disable as autostartDisable, isEnabled as autostartIsEnabled } from "@tauri-apps/plugin-autostart";
 import {
   TauriSqlAdapter,
   migrate,
@@ -363,3 +364,12 @@ export async function enrich(maxRequests = 100) {
   const { db, spotify, settings } = await backend();
   return new EnrichmentQueue(db, spotify, { minIntervalMs: settings.get().spotify.enrichmentIntervalMs }).run(maxRequests);
 }
+
+/** Settings → System: start Trackr (minimised) when Windows starts. Stored by Windows, not in settings. */
+export const autostart = {
+  get: (): Promise<boolean> => autostartIsEnabled(),
+  set: (on: boolean): Promise<void> => (on ? autostartEnable() : autostartDisable()),
+};
+
+/** Settings → System: closing the window hides it to the tray and syncing carries on. */
+export const setCloseToTray = (on: boolean): Promise<void> => invoke("set_close_to_tray", { enabled: on });

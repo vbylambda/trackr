@@ -44,6 +44,8 @@ interface BackendLike {
     createPairingCode(): Promise<{ code: string; expires_at: number }>;
     listDevices(): Promise<{ devices: { id: string; name: string; created_at: number; last_seen_at: number; revoked_at: number | null }[]; migrated: boolean; me?: string }>;
     revokeDevice(id: string): Promise<unknown>;
+    getSettings(): Promise<{ items: { key: string; value: string; updated_at: number }[] }>;
+    putSettings(items: readonly { key: string; value: string; updated_at: number }[]): Promise<{ items: { key: string; value: string; updated_at: number }[] }>;
   } | null;
 }
 interface Helpers {
@@ -53,6 +55,11 @@ interface Helpers {
   cloudStatus?(): Promise<CloudStatusLike | null>;
   connectCloud?(url: string, apiToken: string): Promise<unknown>;
   disconnectCloud?(): Promise<void>;
+  backupNow?(): Promise<unknown>;
+  listBackups?(): Promise<{ path: string; bytes: number; modifiedMs: number }[]>;
+  restoreBackup?(path: string): Promise<unknown>;
+  autostart?: { get(): Promise<boolean>; set(on: boolean): Promise<void> };
+  setCloseToTray?(on: boolean): Promise<void>;
 }
 
 export function createTauriSource(b: BackendLike, fns: Helpers): DataSource {
@@ -108,6 +115,17 @@ export function createTauriSource(b: BackendLike, fns: Helpers): DataSource {
       b.mode === "cloud",
     ),
     enrichmentStatus: () => stats.enrichmentStatus(),
+    backups: fns.backupNow && fns.listBackups && fns.restoreBackup
+      ? {
+          list: () => fns.listBackups!(),
+          create: async () => { await fns.backupNow!(); },
+          async restore(path: string) {
+            await fns.restoreBackup!(path);
+            location.reload();
+          },
+        }
+      : undefined,
+    system: fns.autostart && fns.setCloseToTray ? { autostart: fns.autostart, setCloseToTray: fns.setCloseToTray } : undefined,
     spotify: {
       isConnected: () => b.tokens.isSignedIn(),
       async connect() {
@@ -152,7 +170,8 @@ export function createTauriSource(b: BackendLike, fns: Helpers): DataSource {
             await fns.spotifySignIn();
           },
           ...(b.cloud
-            ? { createPairingCode: () => b.cloud!.createPairingCode(), devices: () => b.cloud!.listDevices(), revokeDevice: (id: string) => b.cloud!.revokeDevice(id) }
+            ? { createPairingCode: () => b.cloud!.createPairingCode(), devices: () => b.cloud!.listDevices(), revokeDevice: (id: string) => b.cloud!.revokeDevice(id),
+                settings: { get: async () => (await b.cloud!.getSettings()).items, put: async (items) => (await b.cloud!.putSettings(items)).items } }
             : {}),
         }
       : undefined,

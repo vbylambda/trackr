@@ -150,7 +150,10 @@ export function MultiLine({ keys, series, granularity, height = 260, yFormat, ar
   const n = keys.length;
   const x = (i: number) => pad.l + (n <= 1 ? w / 2 : (i / (n - 1)) * w);
   const y = (v: number) => pad.t + h - (v / max) * h;
-  const labelEvery = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(w / 80))));
+  // As many date labels as fit without touching (about 6.5 px per character at the axis size).
+  const labelPx = (keys[0] ? shortKey(keys[0], granularity).length : 6) * 6.5 + 14;
+  // The first label is left-aligned, the rest centred: neighbours need 1.5 label widths between them.
+  const labelEvery = n <= 1 ? 1 : Math.max(1, Math.ceil((1.5 * labelPx * (n - 1)) / Math.max(1, w)));
   const onMove = (e: React.PointerEvent<SVGRectElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const i = n <= 1 ? 0 : Math.round(((e.clientX - r.left) / r.width) * (n - 1));
@@ -598,8 +601,8 @@ export function BarRace({ frames, label, sub, colorOf, topN, frameMs, granularit
               const s = sub?.(b.id);
               return (
                 <g key={b.id} transform={`translate(0 ${y.toFixed(2)})`} opacity={b.rank > topN - 0.5 ? Math.max(0, topN + 0.5 - b.rank) : 1}>
-                  <text x={labelW - 10} y={rowH / 2 - (s ? 2 : -4)} textAnchor="end" className="race-name">{trim(label(b.id), labelW / 7.2)}</text>
-                  {s && <text x={labelW - 10} y={rowH / 2 + 10} textAnchor="end" className="axis">{trim(s, labelW / 6.5)}</text>}
+                  <text x={labelW - 10} y={rowH / 2 - (s ? 2 : -4)} textAnchor="end" className="race-name">{trim(label(b.id), (labelW - 14) / 7.4)}</text>
+                  {s && <text x={labelW - 10} y={rowH / 2 + 10} textAnchor="end" className="axis">{trim(s, (labelW - 14) / 6.6)}</text>}
                   <rect x={labelW} y={3} width={bw} height={rowH - 6} rx={4} fill={colorOf(b.id)} />
                   <text x={labelW + bw + 8} y={rowH / 2 + 4} className="axis strong num">{fmt.num(b.value)}</text>
                 </g>

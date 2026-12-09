@@ -200,18 +200,44 @@ export interface DataSource {
     createPairingCode?(): Promise<{ code: string; expires_at: number }>;
     devices?(): Promise<{ devices: PairedDevice[]; migrated: boolean; me?: string }>;
     revokeDevice?(id: string): Promise<unknown>;
+    /** Settings shared through the server (see state/settings-sync.ts). Rejects when not connected. */
+    settings?: {
+      get(): Promise<SharedSetting[]>;
+      put(items: SharedSetting[]): Promise<SharedSetting[]>;
+    };
   };
   /** Edit and delete streams. */
   edits?: EditsApi;
   /** Demo only: append a play now, to show live updates. */
   simulatePlay?(): Promise<void>;
+  /** Desktop only: Windows start-up and the tray. */
+  system?: {
+    autostart: { get(): Promise<boolean>; set(on: boolean): Promise<void> };
+    setCloseToTray(on: boolean): Promise<void>;
+  };
+  /** Desktop only: automatic and manual backups in the app's data folder. */
+  backups?: {
+    list(): Promise<{ path: string; bytes: number; modifiedMs: number }[]>;
+    create(): Promise<void>;
+    /** Restores a backup (the current library is backed up first), then reloads. */
+    restore(path: string): Promise<void>;
+  };
   /** Web app only: this browser's copy of the library. */
   device?: {
     info(): Promise<{ dbBytes: number; usage: number | null; quota: number | null; persisted: boolean | null; schemaVersion: number; sqlite: string; lastPullAt: number | null }>;
     download(): Promise<void>;
+    /** Replaces this browser's library with a downloaded database or a desktop backup, then reloads. */
+    restore(file: File): Promise<void>;
     /** Deletes this browser's copy (the server keeps everything) and forgets the server. */
     erase(): Promise<void>;
   };
+}
+
+/** One setting as the sync server stores it: value is JSON text. */
+export interface SharedSetting {
+  key: string;
+  value: string;
+  updated_at: number;
 }
 
 export interface PairedDevice {
