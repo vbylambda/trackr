@@ -5,6 +5,9 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { open } from "@tauri-apps/plugin-dialog";
 import { readDir, readTextFile } from "@tauri-apps/plugin-fs";
 import { start, cancel, onUrl } from "@fabianlars/tauri-plugin-oauth";
+import { check as checkForUpdate, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { getVersion } from "@tauri-apps/api/app";
 import { enable as autostartEnable, disable as autostartDisable, isEnabled as autostartIsEnabled } from "@tauri-apps/plugin-autostart";
 import {
   TauriSqlAdapter,
@@ -373,3 +376,33 @@ export const autostart = {
 
 /** Settings → System: closing the window hides it to the tray and syncing carries on. */
 export const setCloseToTray = (on: boolean): Promise<void> => invoke("set_close_to_tray", { enabled: on });
+
+/**
+ * Settings → System → Updates, and the "Update ready" banner. Releases are
+ * built and signed by GitHub Actions (.github/workflows/release.yml); the
+ * app only installs a download whose signature matches the public key in
+ * tauri.conf.json.
+ */
+let pendingUpdate: Update | null = null;
+export const updates = {
+  current: (): Promise<string> => getVersion(),
+  async check(): Promise<{ version: string; notes: string | null; date: string | null } | null> {
+    pendingUpdate = await checkForUpdate();
+    return pendingUpdate ? { version: pendingUpdate.version, notes: pendingUpdate.body ?? null, date: pendingUpdate.date ?? null } : null;
+  },
+  /** Downloads, installs (Windows installer, passive) and restarts Trackr. */
+  async install(onProgress?: (done: number, total: number | null) => void): Promise<void> {
+    const u = pendingUpdate ?? (await checkForUpdate());
+    if (!u) return;
+    // A snapshot first, like before any other change the user didn't make by hand.
+    await backend().then((b) => b.db.backup("pre-update")).catch(() => {});
+    let done = 0;
+    let total: number | null = null;
+    await u.downloadAndInstall((e) => {
+      if (e.event === "Started") total = e.data.contentLength ?? null;
+      else if (e.event === "Progress") done += e.data.chunkLength;
+      onProgress?.(done, total);
+    });
+    await relaunch();
+  },
+};

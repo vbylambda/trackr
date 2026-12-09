@@ -210,6 +210,14 @@ export interface DataSource {
   edits?: EditsApi;
   /** Demo only: append a play now, to show live updates. */
   simulatePlay?(): Promise<void>;
+  /** Desktop only: signed updates from GitHub Releases. */
+  updates?: {
+    current(): Promise<string>;
+    /** The newer version on offer, or null when this one is the latest. */
+    check(): Promise<{ version: string; notes: string | null; date: string | null } | null>;
+    /** Downloads and installs, then Trackr restarts. */
+    install(onProgress?: (done: number, total: number | null) => void): Promise<void>;
+  };
   /** Desktop only: Windows start-up and the tray. */
   system?: {
     autostart: { get(): Promise<boolean>; set(on: boolean): Promise<void> };

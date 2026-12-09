@@ -17,7 +17,7 @@ export interface RankItem {
   estimated?: boolean;
 }
 
-export function RankList({ items, by, offset = 0, compact = false, showMove = true, art = 44, maxValue }: { items: RankItem[]; by: RankBy; offset?: number; compact?: boolean; showMove?: boolean; art?: number; maxValue?: number }) {
+export function RankList({ items, by, offset = 0, compact = false, showMove = true, art = 44, maxValue, marks }: { items: RankItem[]; by: RankBy; offset?: number; compact?: boolean; showMove?: boolean; art?: number; maxValue?: number; marks?: Record<string, string> }) {
   const fmt = useFmt();
   const { settings } = useSettings();
   const top = items[0] ? (by === "plays" ? items[0].plays : items[0].ms) : 1;
@@ -31,6 +31,7 @@ export function RankList({ items, by, offset = 0, compact = false, showMove = tr
           <li key={it.id}>
             <a href={it.link} className="rank-row" title={it.sub ? `${it.name} — ${it.sub}` : it.name}>
               {settings.showShareBars && <span className="rank-bar-wrap" aria-hidden="true"><span className="rank-bar" style={{ width: `${Math.max(1, (v / max) * 100)}%` }} /></span>}
+              {marks?.[it.id] && <span className="rank-mark" style={{ background: marks[it.id] }} aria-hidden="true" />}
               <span className={`rank-n ${rank <= 3 ? "podium" : ""}`}>{rank}</span>
               <Art src={it.image} name={it.name} size={art} round={it.round} />
               <span className="rank-t">

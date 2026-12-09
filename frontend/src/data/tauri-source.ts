@@ -60,6 +60,11 @@ interface Helpers {
   restoreBackup?(path: string): Promise<unknown>;
   autostart?: { get(): Promise<boolean>; set(on: boolean): Promise<void> };
   setCloseToTray?(on: boolean): Promise<void>;
+  updates?: {
+    current(): Promise<string>;
+    check(): Promise<{ version: string; notes: string | null; date: string | null } | null>;
+    install(onProgress?: (done: number, total: number | null) => void): Promise<void>;
+  };
 }
 
 export function createTauriSource(b: BackendLike, fns: Helpers): DataSource {
@@ -126,6 +131,7 @@ export function createTauriSource(b: BackendLike, fns: Helpers): DataSource {
         }
       : undefined,
     system: fns.autostart && fns.setCloseToTray ? { autostart: fns.autostart, setCloseToTray: fns.setCloseToTray } : undefined,
+    updates: fns.updates,
     spotify: {
       isConnected: () => b.tokens.isSignedIn(),
       async connect() {

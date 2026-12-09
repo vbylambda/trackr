@@ -3,6 +3,7 @@ import { useSize, useTweenArray, useMedia } from "../lib/hooks";
 import { useFmt } from "../lib/format";
 import { useSettings } from "../state/settings";
 import { rampColor } from "../lib/color";
+import { Art } from "../components/ui";
 import type { Bucket, Granularity, RankBy } from "../data/types";
 
 /* ------------------------------------------------------------ tooltip */
@@ -594,6 +595,135 @@ export function ShareBars({ items }: { items: { label: string; value: number; su
           <span className="share-v num">{fmt.pct(it.value / total)}</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ top items over time (Top page) */
+
+export interface RankLineSeries {
+  id: string;
+  name: string;
+  color: string;
+  image: string | null;
+  round?: boolean;
+  /** Per-period values in display units (streams or minutes), not summed. */
+  values: number[];
+}
+
+/**
+ * The Top page's "how the top items got there" chart, in the same style as
+ * the detail-page HistoryChart: height follows width, ticks on round
+ * numbers, tap or hover for a readout. A legend under the chart (not labels
+ * at the line ends) keeps the plot full width on a phone; tapping a legend
+ * entry picks that line out and shades the area under it.
+ */
+export function RankLines({ keys, series, by, granularity, cumulative }: {
+  keys: string[];
+  series: RankLineSeries[];
+  by: RankBy;
+  granularity: Granularity;
+  cumulative: boolean;
+}) {
+  const [ref, { width }] = useSize<HTMLDivElement>();
+  const fmt = useFmt();
+  const [hover, setHover] = useState<number | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
+  const lines = useMemo(() => series.map((s) => {
+    if (!cumulative) return s.values;
+    let acc = 0;
+    return s.values.map((v) => (acc += v));
+  }), [series, cumulative]);
+  const n = keys.length;
+  const height = Math.round(Math.min(300, Math.max(200, width * 0.32)));
+  const { max, ticks } = niceTicks(Math.max(1, ...lines.flat()));
+  const tickLabels = ticks.map((t) => fmt.compact(t));
+  const pad = { l: Math.max(...tickLabels.map((t) => t.length)) * 6.5 + 14, r: 12, t: 14, b: 26 };
+  const w = Math.max(0, width - pad.l - pad.r);
+  const h = height - pad.t - pad.b;
+  const x = (i: number) => pad.l + (n <= 1 ? w / 2 : (i / (n - 1)) * w);
+  const y = (v: number) => pad.t + h - (v / max) * h;
+  const label = (k: string) => granularity === "year" ? k : granularity === "month"
+    ? new Date(k + "-01T00:00:00Z").toLocaleDateString(undefined, { month: "short", year: "2-digit", timeZone: "UTC" })
+    : new Date(k + "T00:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
+  const lw = (keys[0] ? label(keys[0]).length : 6) * 6.5 + 12;
+  const labelEvery = n <= 1 ? 1 : Math.max(1, Math.ceil((1.5 * lw * (n - 1)) / Math.max(1, w)));
+  const onMove = (e: React.PointerEvent<SVGRectElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const i = n <= 1 ? 0 : Math.round(((e.clientX - r.left) / r.width) * (n - 1));
+    setHover(Math.max(0, Math.min(n - 1, i)));
+  };
+  const path = (vals: number[]) => vals.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  const at = hover ?? n - 1;
+  const order = series.map((s, i) => ({ s, v: lines[i]![at] ?? 0 })).sort((a, b) => b.v - a.v);
+  const unit = by === "plays" ? "streams" : "min";
+  const fmtV = (v: number) => fmt.num(v);
+
+  return (
+    <div className="rank-lines">
+      <div className="chart history-chart" ref={ref} style={{ height }}>
+        {width > 0 && n > 0 && (
+          <svg width={width} height={height} role="img" aria-label={`${cumulative ? "Running total" : "Per " + UNIT[granularity]} of ${unit} for the top ${series.length}`}>
+            <defs>
+              {series.map((s) => (
+                <linearGradient key={s.id} id={`rl-${s.id.replace(/\W/g, "")}`} x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="0%" stopColor={s.color} stopOpacity={0.28} />
+                  <stop offset="100%" stopColor={s.color} stopOpacity={0} />
+                </linearGradient>
+              ))}
+            </defs>
+            {ticks.map((t, i) => (
+              <g key={t}>
+                <line x1={pad.l} x2={pad.l + w} y1={y(t)} y2={y(t)} className="grid" />
+                <text x={pad.l - 8} y={y(t) + 4} className="axis" textAnchor="end">{tickLabels[i]}</text>
+              </g>
+            ))}
+            {series.map((s, i) => {
+              const d = path(lines[i]!);
+              const on = focus === s.id;
+              const dim = focus !== null && !on;
+              return (
+                <g key={s.id} className="rl-line" style={{ opacity: dim ? 0.22 : 1 }}>
+                  {on && n > 1 && <path d={`${d}L${x(n - 1)},${pad.t + h}L${x(0)},${pad.t + h}Z`} fill={`url(#rl-${s.id.replace(/\W/g, "")})`} />}
+                  <path d={d} fill="none" stroke={s.color} strokeWidth={on ? 3 : 2} strokeLinejoin="round" strokeLinecap="round" />
+                  {n > 0 && <circle cx={x(n - 1)} cy={y(lines[i]![n - 1] ?? 0)} r={on ? 4.5 : 3.5} fill={s.color} stroke="var(--card-solid, #141418)" strokeWidth={2} />}
+                </g>
+              );
+            })}
+            {keys.map((k, i) => {
+              if (i % labelEvery !== 0 && i !== n - 1) return null;
+              if (i === n - 1 && i % labelEvery !== 0 && (n - 1) % labelEvery < labelEvery * 0.6) return null;
+              return <text key={k} x={x(i)} y={height - 6} className="axis" textAnchor={i === 0 ? "start" : i === n - 1 ? "end" : "middle"}>{label(k)}</text>;
+            })}
+            {hover !== null && (
+              <g pointerEvents="none">
+                <line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={pad.t + h} className="cursor" />
+                {series.map((s, i) => <circle key={s.id} cx={x(hover)} cy={y(lines[i]![hover] ?? 0)} r={4} fill={s.color} stroke="var(--card-solid, #141418)" strokeWidth={2} />)}
+              </g>
+            )}
+            <rect x={pad.l} y={pad.t} width={w} height={h} fill="transparent" onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)} />
+          </svg>
+        )}
+      </div>
+      <div className="rl-head small muted">
+        {hover !== null ? <span>{fmt.dateKey(keys[hover]!, granularity)}</span> : <span>{cumulative ? "Running total at the end of the period" : `Latest ${UNIT[granularity]}`}</span>}
+        {hover !== null && <button className="link-btn" onClick={() => setHover(null)}>Back to latest</button>}
+      </div>
+      <ol className="rl-legend">
+        {order.map(({ s, v }, i) => (
+          <li key={s.id}>
+            <button className={`rl-item ${focus === s.id ? "on" : ""}`} aria-pressed={focus === s.id}
+              onClick={() => setFocus((f) => (f === s.id ? null : s.id))}
+              onPointerEnter={(e) => e.pointerType === "mouse" && setFocus(s.id)} onPointerLeave={(e) => e.pointerType === "mouse" && setFocus(null)}>
+              <span className="rl-swatch" style={{ background: s.color }} aria-hidden="true" />
+              <span className="rl-pos num">{i + 1}</span>
+              <Art src={s.image} name={s.name} size={26} round={s.round} />
+              <span className="rl-name">{s.name}</span>
+              <span className="rl-v num"><b>{fmtV(v)}</b> {unit}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

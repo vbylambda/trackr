@@ -206,6 +206,7 @@ export function SettingsPage() {
     ...(source.system ? [{
       id: "system", title: "System", icon: "settings" as const,
       rows: [
+        ...(source.updates ? [{ label: "Updates", desc: "Trackr checks GitHub for a new version every few hours and offers it at the top of the window. Updates are signed; anything else is refused.", keys: "update version upgrade release", render: () => <UpdatesRow /> }] : []),
         { label: "Start with Windows", desc: "Opens Trackr minimised when you sign in to Windows.", keys: "autostart startup login boot", render: () => <AutostartToggle /> },
         { label: "Minimise to tray", desc: "Closing the window keeps Trackr running in the system tray, so now playing and sync carry on. Quit from the tray icon.", keys: "tray close background", render: tog("closeToTray") },
       ],
@@ -367,6 +368,37 @@ function DevicePanel() {
   );
 }
 
+function UpdatesRow() {
+  const { source } = useData();
+  const cur = useQuery(["app-version"], () => source.updates!.current());
+  const [state, setState] = useState<string | null>(null);
+  const [offer, setOffer] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <span style={{ display: "inline-flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
+      <span className="small muted">{cur.data ? `Version ${cur.data}` : ""}{state ? ` · ${state}` : ""}</span>
+      {offer ? (
+        <button className="btn sm primary" disabled={busy} onClick={async () => {
+          setBusy(true);
+          try { await source.updates!.install((d, t) => setState(t ? `downloading ${Math.round((d / t) * 100)}%` : "installing…")); }
+          catch (e) { setState(e instanceof Error ? e.message : String(e)); setBusy(false); }
+        }}>Update to {offer}</button>
+      ) : (
+        <button className="btn sm" disabled={busy} onClick={async () => {
+          setBusy(true);
+          setState("checking…");
+          try {
+            const r = await source.updates!.check();
+            setOffer(r?.version ?? null);
+            setState(r ? `${r.version} available` : "up to date");
+          } catch (e) { setState(e instanceof Error ? e.message : String(e)); }
+          setBusy(false);
+        }}>Check now</button>
+      )}
+    </span>
+  );
+}
+
 /** Reads and sets the Windows start-up entry (stored by Windows, so it isn't a normal setting). */
 function AutostartToggle() {
   const { source } = useData();
@@ -409,7 +441,7 @@ function BackupPanel() {
   const label = (path: string) => {
     const m = /stats-\d+-([\w-]*)\.db$/.exec(path.replace(/\\/g, "/"));
     const l = m?.[1] ?? "";
-    return ({ auto: "Automatic", manual: "Manual", "pre-import": "Before import", "pre-restore": "Before restore" } as Record<string, string>)[l] ?? (l.startsWith("pre-migrate") ? "Before upgrade" : l || "Backup");
+    return ({ auto: "Automatic", manual: "Manual", "pre-import": "Before import", "pre-restore": "Before restore", "pre-update": "Before update" } as Record<string, string>)[l] ?? (l.startsWith("pre-migrate") ? "Before upgrade" : l || "Backup");
   };
   return (
     <div style={{ display: "grid", gap: 8 }}>

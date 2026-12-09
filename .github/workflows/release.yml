@@ -1,0 +1,59 @@
+name: Desktop release
+# Builds the Windows app, signs the update with TAURI_SIGNING_PRIVATE_KEY
+# (a repository secret; the key itself lives only on Alex's PC and in that
+# secret) and publishes a GitHub Release with latest.json. Installed copies
+# check https://github.com/vbylambda/trackr/releases/latest/download/latest.json
+# and offer the update in the app. Runs when app code on main changes.
+on:
+  push:
+    branches: [main]
+    paths: ["desktop/**", "frontend/src/**", "frontend/index.html", "core/src/**", "package-lock.json"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      VERSION: 0.2.${{ github.run_number }}
+      # Not secret: the Spotify app's public client ID (also in cloud/wrangler.toml).
+      VITE_SPOTIFY_CLIENT_ID: f664116bffb64de6be166307eef10894
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Signing key present
+        shell: bash
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY repository secret (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - run: npm ci --ignore-scripts
+      - name: Release config (version, signed updater files)
+        shell: bash
+        run: echo "{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":true}}" > desktop/src-tauri/tauri.release.conf.json
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          tauriScript: npx tauri
+          args: --config src-tauri/tauri.release.conf.json
+          tagName: desktop-v${{ env.VERSION }}
+          releaseName: Trackr ${{ env.VERSION }}
+          releaseBody: Built from ${{ github.sha }}. Trackr offers this update in the app.
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
