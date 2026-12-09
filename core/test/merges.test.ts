@@ -77,7 +77,7 @@ test("merging tracks: one entry in stats, history and insights; survives re-impo
   // The merged-away track's page shows the kept track and its combined plays.
   const d = await e.trackDetail("spotify:track:s2");
   assert.equal(d.plays, 8);
-  assert.equal(d.name, "Song");
+  assert.equal((d as { name?: string }).name, "Song");
   assert.equal((await e.totals()).tracks, before.length - 1);
   const log = await loadPlayLog(db, "1", []);
   assert.equal(log.tracks.filter((t) => t.name === "Song").length, 1);
