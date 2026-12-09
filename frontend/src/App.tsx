@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { SettingsProvider, useSettings, type SettingsPersistence } from "./state/settings";
 import { useSettingsSync } from "./state/settings-sync";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { DataProvider, useData } from "./state/data";
 import { navigate, useRoute } from "./state/router";
 import { Sidebar, TabBar, SearchPalette } from "./components/Shell";
@@ -107,6 +108,7 @@ function Shell() {
       <Sidebar active={navTab} onSearch={() => setSearch(true)} />
       <main className="main" key={tab}><Suspense fallback={null}>{page}</Suspense></main>
       <TabBar active={navTab} />
+      <UpdateBanner />
       <button className="fab-search glass-nav" onClick={() => setSearch(true)} aria-label="Search"><SearchIcon /></button>
       <SearchPalette open={search} onClose={() => setSearch(false)} />
     </div>
