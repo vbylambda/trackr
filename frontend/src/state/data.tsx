@@ -74,7 +74,11 @@ export function useQuery<T>(key: unknown[], fn: () => Promise<T>, enabled = true
         cachePut(k, data);
         if (alive) setState({ data, loading: false, error: null });
       },
-      (error: Error) => alive && setState((s) => ({ ...s, loading: false, error })),
+      (error: Error) => {
+        // Most screens show a skeleton until data arrives, so log failures or they look like endless loading.
+        console.error(`Query ${k} failed:`, error);
+        if (alive) setState((s) => ({ ...s, loading: false, error }));
+      },
     );
     return () => { alive = false; };
   }, [k, version, enabled]);
