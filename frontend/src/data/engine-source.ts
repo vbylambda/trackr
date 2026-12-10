@@ -73,7 +73,7 @@ export class EngineStats implements StatsApi {
 
   async enrichmentStatus(): Promise<EnrichmentStatus> {
     const s = await this.engine.enrichmentStatus();
-    return { tracksTotal: s.tracks.total - s.tracks.notOnSpotify, tracksDone: s.tracks.enriched, artistsTotal: s.artists.total, artistsDone: s.artists.enriched };
+    return { tracksTotal: s.tracks.total - s.tracks.notOnSpotify, tracksDone: s.tracks.enriched, artistsTotal: s.artists.total, artistsDone: s.artists.enriched, pausedUntil: s.pausedUntil, lastError: s.lastError };
   }
 
   async search(q: string): Promise<SearchResult> {

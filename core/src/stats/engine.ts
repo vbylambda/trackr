@@ -1,6 +1,7 @@
 import type { DbAdapter, SqlValue } from "../db/adapter.js";
 import { APP_TIME_ZONE, LocalTimeConverter, localDateMs, localDateString } from "../util/time.js";
 import type { Insights } from "./insights.js";
+import { readEnrichmentState } from "../spotify/enrichment.js";
 
 /** Inclusive local-date range, "YYYY-MM-DD". Either end may be omitted. */
 export interface DateRange {
@@ -800,9 +801,13 @@ export class StatsEngine {
     const [a] = await this.db.select<{ total: number; enriched: number }>(
       "SELECT COUNT(*) AS total, coalesce(SUM(enriched_at IS NOT NULL), 0) AS enriched FROM artists",
     );
+    const st = await readEnrichmentState(this.db);
     return {
       tracks: { total: t!.total, enriched: t!.enriched, failed: t!.failed, notOnSpotify: t!.local, remaining: t!.total - t!.enriched - t!.failed - t!.local },
       artists: { total: a!.total, enriched: a!.enriched, remaining: a!.total - a!.enriched },
+      /** Set while Spotify has asked for a wait (ms since epoch). */
+      pausedUntil: st.holdUntil > Date.now() ? st.holdUntil : null,
+      lastError: st.lastError,
     };
   }
 
