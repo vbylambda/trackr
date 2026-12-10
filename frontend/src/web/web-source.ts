@@ -4,6 +4,7 @@ import { CloudClient, CloudTokenSource } from "@core/cloud/client";
 import { SpotifyClient } from "@core/spotify/client";
 import { NowPlayingPoller } from "@core/spotify/now-playing";
 import type { WorkerApi } from "./worker";
+import type { Insights } from "@core/stats/insights";
 import { wrap, type Remote } from "./rpc";
 
 export interface ImportProgress {
@@ -44,12 +45,37 @@ export async function createWebSource(opts: { file?: string; settings?: Partial<
   }
   let settings = await api.getStatsSettings();
 
+  // Insights is a class whose methods the page calls synchronously, and
+  // postMessage can't carry methods. So the page asks the worker for the play
+  // log (only when it changed) and builds its own Insights from it.
+  let insights: { token: number; value: Insights } | null = null;
+  let insightsLoading: Promise<Insights> | null = null;
+  const fetchInsights = async (): Promise<Insights> => {
+    const mod = import("@core/stats/insights");
+    let r = await api.insightsLog(insights?.token ?? null);
+    // Another call swapped in a different log meanwhile: ask for the log outright.
+    if (!r.log && insights?.token !== r.token) r = await api.insightsLog(null);
+    if (r.log) insights = { token: r.token, value: new (await mod).Insights(r.log) };
+    return insights!.value;
+  };
+  const loadInsights = (): Promise<Insights> => {
+    const p = (insightsLoading ??= fetchInsights());
+    void p.finally(() => { if (insightsLoading === p) insightsLoading = null; }).catch(() => {});
+    return p;
+  };
+
   const stats = new Proxy({} as StatsApi, {
-    get: (_t, m) => (typeof m === "string" && m !== "then" ? (...args: unknown[]) => api.stats(m as keyof StatsApi, args) : undefined),
+    get: (_t, m) =>
+      m === "insights" ? loadInsights
+      : typeof m === "string" && m !== "then" ? (...args: unknown[]) => api.stats(m as keyof StatsApi, args)
+      : undefined,
   });
 
   const listeners = new Set<() => void>();
-  const emit = () => listeners.forEach((l) => l());
+  const emit = () => {
+    insightsLoading = null; // the next call fetches the current log
+    listeners.forEach((l) => l());
+  };
   on("changed", emit);
 
   // ------------------------------------------------------------ pulling

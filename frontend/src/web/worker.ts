@@ -20,6 +20,7 @@ import { loadCredentials, saveCredentials, clearCredentials, type Credentials } 
 import { EngineStats, makeEditsApi } from "../data/engine-source";
 import type { EditsApi, StatsApi, StatsSettings } from "../data/types";
 import { SqliteWasmAdapter } from "./sqlite-wasm-adapter";
+import type { PlayLogData } from "@core/stats/insights";
 import { expose } from "./rpc";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -27,6 +28,9 @@ declare const self: DedicatedWorkerGlobalScope;
 let db: SqliteWasmAdapter | null = null;
 let stats: EngineStats | null = null;
 let edits: EditsApi | null = null;
+/** The last Insights log handed to the page, and its token (see insightsLog). */
+let sentLog: PlayLogData | null = null;
+let sentToken = 0;
 
 export type EditMethod =
   | "deletePlays" | "editPlay" | "undo" | "list" | "revert"
@@ -116,6 +120,20 @@ const api = {
     const s = need(stats) as unknown as Record<string, (...a: unknown[]) => unknown>;
     if (typeof s[method] !== "function") throw new Error(`Unknown stats method ${String(method)}`);
     return s[method]!(...args);
+  },
+  /**
+   * The counted-play log behind Insights. An Insights object can't cross
+   * postMessage (structured clone drops its methods), so the page builds its
+   * own from this log. `have` is the token of the log the page already holds:
+   * if it is still current, no log is sent again.
+   */
+  async insightsLog(have: number | null): Promise<{ token: number; log: PlayLogData | null }> {
+    const { log } = await need(stats).insights();
+    if (log !== sentLog) {
+      sentLog = log;
+      sentToken++;
+    }
+    return { token: sentToken, log: have === sentToken ? null : log };
   },
   getStatsSettings: () => need(stats).settings,
   setStatsSettings(patch: Partial<StatsSettings>) {

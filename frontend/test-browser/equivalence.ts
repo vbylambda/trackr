@@ -84,7 +84,25 @@ async function calls(s: StatsApi): Promise<[string, unknown][]> {
   await add("recentPlays", s.recentPlays(30));
   await add("search", s.search("a"));
   await add("listPlays", s.listPlays({ limit: 100 }));
-  await add("insights", s.insights());
+  // Insights: the page calls its methods directly, so they must work on what
+  // stats.insights() returns (a cloned plain object silently passed before).
+  const ins = await s.insights();
+  for (const [i, r] of RANGES.entries()) {
+    for (const k of ["artist", "track", "album"] as const) {
+      await add(`ins anniversaries ${k}#${i}`, Promise.resolve(ins.anniversaries(k, "2026-11-30", undefined, 7)));
+      await add(`ins race ${k}#${i}`, Promise.resolve(ins.race(k, r, "month", "minutes", 10, 1)));
+      await add(`ins weeks ${k}#${i}`, Promise.resolve(ins.weeks(k, r, "top", 1)));
+      await add(`ins gaps ${k}#${i}`, Promise.resolve(ins.longestGaps(k, r)));
+    }
+    for (const g of ["day", "week", "month", "year"] as const) await add(`ins topPeriods ${g}#${i}`, Promise.resolve(ins.topPeriods(g, r, "minutes", 1)));
+    await add(`ins sessions#${i}`, Promise.resolve(ins.sessions(r, 20)));
+    await add(`ins dayStreaks#${i}`, Promise.resolve(ins.dayStreaks(r, "2026-11-30")));
+    await add(`ins metrics#${i}`, Promise.resolve(ins.metricsOverTime(r, "month", 1)));
+    await add(`ins diversity#${i}`, Promise.resolve(ins.diversity(r, "month", "artist", 1)));
+    await add(`ins topPerMonth#${i}`, Promise.resolve(ins.topArtistPerMonth(r, "plays")));
+    await add(`ins points#${i}`, Promise.resolve(ins.points(r)));
+  }
+  await add("ins itemSeries", Promise.resolve(ins.itemSeries("artist", top.map((a) => a.name.toLowerCase()), {}, "week", 1)));
   return out;
 }
 
