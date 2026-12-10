@@ -9,9 +9,11 @@ import { artistMetadataStatement, trackMetadataStatements } from "./metadata.js"
  * request per unknown track and one per unknown artist. Album art comes free
  * with each track response (no album calls). A long export may hold 10–30k
  * distinct tracks, i.e. hours of requests at a polite pace, so:
- * - most-played tracks go first, so top lists get artwork early;
- * - requests are spaced by `minIntervalMs`;
- * - a 429 pauses the queue for Retry-After and the run resumes later;
+ * - most-played tracks go first, so top lists get artwork early, and
+ *   tracks and artists take turns, so artist photos don't wait for every track;
+ * - requests are spaced by `minIntervalMs`, widened after each long rate limit;
+ * - a 429 pauses the queue for Retry-After, remembered across restarts, and
+ *   the run resumes after it;
  * - failures are retried up to 3 times; 404/400 marks the item done-with-error;
  * - an error that is not about the item (offline, no token, 401/403, the
  *   server can't mint a token) stops the run without counting against any
@@ -47,12 +49,49 @@ function isItemError(e: unknown): boolean {
 const MAX_ATTEMPTS = 3;
 const PERMANENT = 99;
 
+/**
+ * What the queue remembers between runs and app restarts (kv 'enrich.state'):
+ * - holdUntil: Spotify's Retry-After. Development Mode answers a burst with
+ *   waits of hours (seen: about 4 h after ~400 lookups in 5 minutes). Asking
+ *   again early, for example after a restart, can only make that worse.
+ * - intervalMs: the spacing in use. Each long rate limit doubles it (up to
+ *   MAX_INTERVAL_MS); each clean run eases it back towards the configured one.
+ * - lastError: why the last run stopped, if not a rate limit (offline, signed out).
+ */
+export interface EnrichmentState {
+  holdUntil: number;
+  intervalMs: number | null;
+  lastError: string | null;
+  rateLimits: number;
+}
+const STATE_KEY = "enrich.state";
+export const MAX_INTERVAL_MS = 8000;
+const EMPTY_STATE: EnrichmentState = { holdUntil: 0, intervalMs: null, lastError: null, rateLimits: 0 };
+
+export async function readEnrichmentState(db: DbAdapter): Promise<EnrichmentState> {
+  const [r] = await db.select<{ value: string }>("SELECT value FROM kv WHERE key = ?", [STATE_KEY]);
+  if (!r) return { ...EMPTY_STATE };
+  try {
+    const v = JSON.parse(r.value) as Partial<EnrichmentState>;
+    return {
+      holdUntil: typeof v.holdUntil === "number" ? v.holdUntil : 0,
+      intervalMs: typeof v.intervalMs === "number" ? v.intervalMs : null,
+      lastError: typeof v.lastError === "string" ? v.lastError : null,
+      rateLimits: typeof v.rateLimits === "number" ? v.rateLimits : 0,
+    };
+  } catch {
+    return { ...EMPTY_STATE };
+  }
+}
+
 export class EnrichmentQueue {
   private readonly minIntervalMs: number;
   private readonly batchSize: number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
   private stopped = false;
+  /** Spacing for this run: the configured one, or wider after rate limits. */
+  private interval = 0;
 
   constructor(private readonly db: DbAdapter, private readonly client: SpotifyClient, opts: EnrichmentOptions = {}) {
     this.minIntervalMs = opts.minIntervalMs ?? 500;
@@ -81,6 +120,8 @@ export class EnrichmentQueue {
    */
   async run(maxRequests = Infinity, onProgress?: (p: EnrichmentProgress) => void): Promise<EnrichmentProgress> {
     this.stopped = false;
+    const state = await readEnrichmentState(this.db);
+    this.interval = Math.max(this.minIntervalMs, state.intervalMs ?? 0);
     const p: EnrichmentProgress = { tracksDone: 0, artistsDone: 0, failed: 0, remainingTracks: 0, remainingArtists: 0, pausedForMs: null, stoppedBy: null };
     let requests = 0;
     let changed = false;
@@ -95,7 +136,7 @@ export class EnrichmentQueue {
         const permanent = (e as SpotifyApiError).status === 404 || (e as SpotifyApiError).status === 400;
         p.failed++;
         await onFail(permanent, String((e as Error).message));
-        await this.sleep(this.minIntervalMs);
+        await this.sleep(this.interval);
         return;
       }
       try {
@@ -105,7 +146,7 @@ export class EnrichmentQueue {
         p.failed++;
         await onFail(false, String((e as Error).message));
       }
-      await this.sleep(this.minIntervalMs);
+      await this.sleep(this.interval);
     };
     /** One revision bump per batch, so open screens re-query once for many new images. */
     const flush = async () => {
@@ -114,68 +155,117 @@ export class EnrichmentQueue {
       await this.db.execute(BUMP_DATA_REV.sql);
     };
 
-    try {
-      // Tracks first (they also reveal artist ids), most played first.
-      while (!this.stopped && requests < maxRequests) {
-        const batch = await this.db.select<{ track_key: string; spotify_id: string }>(
-          `SELECT t.track_key, t.spotify_id FROM tracks t
-            WHERE t.enriched_at IS NULL AND t.spotify_id IS NOT NULL AND t.enrich_attempts < ${MAX_ATTEMPTS}
-            ORDER BY (SELECT COUNT(*) FROM plays p WHERE p.track_key = t.track_key) DESC
-            LIMIT ?`,
-          [Math.min(this.batchSize, maxRequests - requests)],
+    const trackBatch = async (): Promise<number> => {
+      const batch = await this.db.select<{ track_key: string; spotify_id: string }>(
+        `SELECT t.track_key, t.spotify_id FROM tracks t
+          WHERE t.enriched_at IS NULL AND t.spotify_id IS NOT NULL AND t.enrich_attempts < ${MAX_ATTEMPTS}
+          ORDER BY (SELECT COUNT(*) FROM plays p WHERE p.track_key = t.track_key) DESC
+          LIMIT ?`,
+        [Math.min(this.batchSize, maxRequests - requests)],
+      );
+      let n = 0;
+      for (const row of batch) {
+        if (this.stopped || requests >= maxRequests) break;
+        n++;
+        await step(
+          () => this.client.track(row.spotify_id),
+          async (t) => {
+            if (t) await this.db.transaction(trackMetadataStatements(t, this.now()));
+            else await this.markTrack(row.track_key, true, "empty response");
+            p.tracksDone++;
+          },
+          (permanent, msg) => this.markTrack(row.track_key, permanent, msg),
         );
-        if (batch.length === 0) break;
-        for (const row of batch) {
-          if (this.stopped || requests >= maxRequests) break;
-          await step(
-            () => this.client.track(row.spotify_id),
-            async (t) => {
-              if (t) await this.db.transaction(trackMetadataStatements(t, this.now()));
-              else await this.markTrack(row.track_key, true, "empty response");
-              p.tracksDone++;
-            },
-            (permanent, msg) => this.markTrack(row.track_key, permanent, msg),
-          );
-        }
-        await flush();
-        onProgress?.({ ...p });
       }
-
-      while (!this.stopped && requests < maxRequests) {
-        const batch = await this.db.select<{ artist_id: string }>(
-          `SELECT a.artist_id FROM artists a
-            WHERE a.enriched_at IS NULL AND a.enrich_attempts < ${MAX_ATTEMPTS}
-            ORDER BY (SELECT COUNT(*) FROM track_artists ta JOIN plays p ON p.track_key = ta.track_key
-                       WHERE ta.artist_id = a.artist_id) DESC
-            LIMIT ?`,
-          [Math.min(this.batchSize, maxRequests - requests)],
+      return n;
+    };
+    const artistBatch = async (): Promise<number> => {
+      const batch = await this.db.select<{ artist_id: string }>(
+        `SELECT a.artist_id FROM artists a
+          WHERE a.enriched_at IS NULL AND a.enrich_attempts < ${MAX_ATTEMPTS}
+          ORDER BY (SELECT COUNT(*) FROM track_artists ta JOIN plays p ON p.track_key = ta.track_key
+                     WHERE ta.artist_id = a.artist_id) DESC
+          LIMIT ?`,
+        [Math.min(this.batchSize, maxRequests - requests)],
+      );
+      let n = 0;
+      for (const row of batch) {
+        if (this.stopped || requests >= maxRequests) break;
+        n++;
+        await step(
+          () => this.client.artist(row.artist_id),
+          async (a) => {
+            if (a) await this.db.transaction([artistMetadataStatement(a, this.now())]);
+            else await this.markArtist(row.artist_id, true, "empty response");
+            p.artistsDone++;
+          },
+          (permanent, msg) => this.markArtist(row.artist_id, permanent, msg),
         );
-        if (batch.length === 0) break;
-        for (const row of batch) {
-          if (this.stopped || requests >= maxRequests) break;
-          await step(
-            () => this.client.artist(row.artist_id),
-            async (a) => {
-              if (a) await this.db.transaction([artistMetadataStatement(a, this.now())]);
-              else await this.markArtist(row.artist_id, true, "empty response");
-              p.artistsDone++;
-            },
-            (permanent, msg) => this.markArtist(row.artist_id, permanent, msg),
-          );
-        }
+      }
+      return n;
+    };
+
+    try {
+      const holdMs = (await this.holdUntil()) - this.now();
+      if (holdMs > 0) throw new RateLimitedError(holdMs); // Spotify's wait outlives an app restart
+      // Tracks and artists take turns, a batch each. Artist ids are only known
+      // once one of the artist's tracks has been looked up, and the most-played
+      // tracks go first, so the most-played artists get their photos within
+      // minutes instead of after every track in the library.
+      while (!this.stopped && requests < maxRequests) {
+        let did = await trackBatch();
         await flush();
         onProgress?.({ ...p });
+        if (!this.stopped && requests < maxRequests) {
+          did += await artistBatch();
+          await flush();
+          onProgress?.({ ...p });
+        }
+        if (did === 0) break;
+      }
+      if (requests > 0) {
+        // A clean run: ease the spacing back towards the configured one.
+        const eased = Math.round(this.interval * 0.85);
+        await this.setState({ lastError: null, intervalMs: eased <= this.minIntervalMs ? null : eased });
       }
     } catch (e) {
       await flush();
-      if (e instanceof RateLimitedError) p.pausedForMs = e.retryAfterMs;
-      else p.stoppedBy = e instanceof Error ? e.message : String(e);
+      if (e instanceof RateLimitedError) {
+        p.pausedForMs = e.retryAfterMs;
+        if (requests > 0) await this.onRateLimited(e);
+      } else {
+        p.stoppedBy = e instanceof Error ? e.message : String(e);
+        await this.setState({ lastError: p.stoppedBy });
+      }
     }
     const rem = await this.remaining();
     p.remainingTracks = rem.tracks;
     p.remainingArtists = rem.artists;
     onProgress?.({ ...p });
     return p;
+  }
+
+  private async holdUntil(): Promise<number> {
+    return (await readEnrichmentState(this.db)).holdUntil;
+  }
+
+  private async setState(patch: Partial<EnrichmentState>): Promise<void> {
+    const next = { ...(await readEnrichmentState(this.db)), ...patch };
+    // kv only: no data revision bump, so open screens don't re-query for this.
+    await this.db.execute(
+      "INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE kv.value IS NOT excluded.value",
+      [STATE_KEY, JSON.stringify(next)],
+    );
+  }
+
+  private async onRateLimited(e: RateLimitedError): Promise<void> {
+    const s = await readEnrichmentState(this.db);
+    await this.setState({
+      holdUntil: this.now() + e.retryAfterMs,
+      intervalMs: Math.min(MAX_INTERVAL_MS, Math.max(1000, this.interval * 2)),
+      rateLimits: s.rateLimits + 1,
+      lastError: null,
+    });
   }
 
   private async markTrack(key: string, permanent: boolean, msg: string) {

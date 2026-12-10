@@ -1,5 +1,5 @@
 import qrcode from "qrcode-generator";
-import { WEB_APP_URL } from "../data/types";
+import { WEB_APP_URL, type EnrichmentStatus } from "../data/types";
 import { useState, type ReactNode, useRef } from "react";
 import { Header } from "../components/Shell";
 import { Card, Segmented, Toggle } from "../components/ui";
@@ -37,6 +37,24 @@ interface Group {
   icon: string;
   note?: ReactNode;
   rows: Row[];
+}
+
+/**
+ * "1,017 of 10,629 tracks and 129 of 402 artists so far. Spotify asked Trackr
+ * to wait until 04:28; it carries on by itself then."
+ */
+function artworkStatus(e: EnrichmentStatus, fmt: ReturnType<typeof useFmt>, timeZone: string, clock: S["clock"]): string {
+  let out = `${fmt.num(e.tracksDone)} of ${fmt.num(e.tracksTotal)} tracks and ${fmt.num(e.artistsDone)} of ${fmt.num(e.artistsTotal)} artists found so far have artwork.`;
+  if (e.pausedUntil && e.pausedUntil > Date.now()) {
+    const sameDay = e.pausedUntil - Date.now() < 12 * 3600_000;
+    const at = new Date(e.pausedUntil).toLocaleString(undefined, {
+      timeZone, hour: "2-digit", minute: "2-digit", hour12: clock !== "24", ...(sameDay ? {} : { weekday: "short" }),
+    });
+    out += ` Spotify asked Trackr to pause lookups until ${at}; they carry on by themselves after that.`;
+  } else if (e.lastError) {
+    out += ` Lookups stopped: ${e.lastError.replace(/\.$/, "")}. Trackr tries again every 10 minutes.`;
+  }
+  return out;
 }
 
 export function SettingsPage() {
@@ -170,7 +188,7 @@ export function SettingsPage() {
         },
         {
           label: "Artwork", keys: "enrichment images",
-          desc: enrich.data ? `${fmt.num(enrich.data.tracksDone)} of ${fmt.num(enrich.data.tracksTotal)} tracks have artwork` : "–",
+          desc: enrich.data ? artworkStatus(enrich.data, fmt, s.timeZone, s.clock) : "–",
           render: () => enrich.data ? <div className="meter"><i style={{ width: `${(enrich.data.tracksDone / Math.max(1, enrich.data.tracksTotal)) * 100}%` }} /></div> : null,
         },
         {

@@ -249,7 +249,7 @@ test("enrichment runner: one run at a time, holds through a long rate limit, the
   let now = 0;
   const timers: { f: () => void; at: number }[] = [];
   let batches = 0;
-  const r = new EnrichmentRunner(() => new EnrichmentQueue(db, client, { sleep: async () => {} }), {
+  const r = new EnrichmentRunner(() => new EnrichmentQueue(db, client, { sleep: async () => {}, now: () => now }), {
     now: () => now,
     setTimeout: (f, ms) => timers.push({ f, at: now + ms }),
     clearTimeout: () => {},
@@ -270,4 +270,89 @@ test("enrichment runner: one run at a time, holds through a long rate limit, the
   const m = (await db.select<{ m: number }>("SELECT COUNT(*) AS m FROM tracks WHERE enriched_at IS NOT NULL"))[0]!.m;
   assert.equal(m, 1);
   assert.ok(batches > 0);
+});
+
+test("enrichment: artist photos don't wait for every track; tracks and artists take turns", async () => {
+  const db = await freshDb();
+  const ids = ["t1", "t2", "t3", "t4"];
+  await importExport(db, [
+    file("Streaming_History_Audio_1.json", ids.flatMap((id, i) =>
+      // t1 most played, then t2, ...
+      Array.from({ length: 4 - i }, (_, k) => row({ ts: `2024-01-0${i + 1}T0${k}:00:00Z`, spotify_track_uri: `spotify:track:${id}` })))),
+  ]);
+  const { client, calls } = await clientWith((url) => {
+    const id = url.pathname.split("/").pop()!;
+    if (url.pathname.startsWith("/v1/tracks/")) return { status: 200, body: apiTrack(id, `Name ${id}`, { id: `ar_${id}`, name: `Artist ${id}` }) };
+    return { status: 200, body: { id, name: `Artist ${id.slice(3)}`, images: [{ url: `https://a/${id}`, width: 640, height: 640 }] } };
+  });
+  const p = await new EnrichmentQueue(db, client, { sleep: async () => {}, batchSize: 2 }).run();
+  assert.deepEqual([p.tracksDone, p.artistsDone], [4, 4]);
+  const api = calls.filter((c) => c.startsWith("GET /v1/")).map((c) => c.replace("GET /v1/", ""));
+  assert.deepEqual(api, [
+    "tracks/t1", "tracks/t2", "artists/ar_t1", "artists/ar_t2",
+    "tracks/t3", "tracks/t4", "artists/ar_t3", "artists/ar_t4",
+  ]);
+});
+
+test("enrichment: Spotify's long wait is kept across restarts, widens the spacing, and shows in the status", async () => {
+  const { readEnrichmentState, MAX_INTERVAL_MS } = await import("../src/spotify/enrichment.js");
+  const db = await freshDb();
+  await importExport(db, [
+    file("Streaming_History_Audio_1.json", [
+      row({ ts: "2024-01-01T00:00:00Z", spotify_track_uri: "spotify:track:a" }),
+      row({ ts: "2024-01-02T00:00:00Z", spotify_track_uri: "spotify:track:b" }),
+    ]),
+  ]);
+  let mode: "ok-once" | "limited" | "offline" | "ok" = "ok-once";
+  const { client, calls } = await clientWith((url) => {
+    if (mode === "offline") throw new TypeError("Failed to fetch");
+    if (mode === "limited") return { status: 429, headers: { "Retry-After": "14400" }, body: { error: { status: 429, message: "Too many", reason: "QUOTA_EXCEEDED" } } };
+    if (mode === "ok-once") mode = "limited";
+    const id = url.pathname.split("/").pop()!;
+    if (url.pathname.startsWith("/v1/tracks/")) return { status: 200, body: apiTrack(id, `Name ${id}`, A1) };
+    return { status: 200, body: { id, name: "Artist One", images: [] } };
+  });
+  let now = 1_000_000;
+  const sleeps: number[] = [];
+  const queue = () => new EnrichmentQueue(db, client, { sleep: async (ms) => void sleeps.push(ms), now: () => now, minIntervalMs: 500 });
+
+  const p1 = await queue().run();
+  assert.equal(p1.tracksDone, 1);
+  assert.equal(p1.pausedForMs, 14_400_000);
+  let st = await readEnrichmentState(db);
+  assert.equal(st.holdUntil, now + 14_400_000);
+  assert.equal(st.intervalMs, 1000, "spacing doubled (at least 1 s)");
+  assert.equal(st.rateLimits, 1);
+
+  // "Restart": a new queue asks Spotify nothing until the wait is over.
+  const before = calls.length;
+  now += 60_000;
+  const p2 = await queue().run();
+  assert.equal(calls.length, before, "no request during Spotify's wait");
+  assert.equal(p2.pausedForMs, 14_400_000 - 60_000);
+  const realNow = Date.now;
+  Date.now = () => now; // enrichmentStatus reads the wall clock
+  try {
+    const s = await new StatsEngine(db).enrichmentStatus();
+    assert.equal(s.pausedUntil, st.holdUntil);
+  } finally {
+    Date.now = realNow;
+  }
+
+  // Offline after the wait: reported, then cleared by a clean run, which also eases the spacing.
+  now = st.holdUntil + 1;
+  mode = "offline";
+  const p3 = await queue().run();
+  assert.ok(p3.stoppedBy);
+  st = await readEnrichmentState(db);
+  assert.match(st.lastError ?? "", /fetch/i);
+  mode = "ok";
+  sleeps.length = 0;
+  const p4 = await queue().run();
+  assert.equal(p4.stoppedBy, null);
+  assert.ok(sleeps.length > 0 && sleeps.every((ms) => ms === 1000), "the run used the widened spacing");
+  st = await readEnrichmentState(db);
+  assert.equal(st.lastError, null);
+  assert.equal(st.intervalMs, 850);
+  assert.ok(MAX_INTERVAL_MS >= 1000);
 });

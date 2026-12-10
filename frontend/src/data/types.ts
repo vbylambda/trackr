@@ -140,6 +140,10 @@ export interface EnrichmentStatus {
   tracksDone: number;
   artistsTotal: number;
   artistsDone: number;
+  /** Spotify asked for a wait until then (ms since epoch). */
+  pausedUntil?: number | null;
+  /** Why lookups last stopped, when not a rate limit (offline, signed out). */
+  lastError?: string | null;
 }
 
 export interface SyncGap {
