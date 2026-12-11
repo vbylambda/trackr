@@ -1,6 +1,6 @@
 import { StatsEngine } from "@core/stats/engine";
 import type { DbAdapter } from "@core/db/adapter";
-import { deletePlays, editPlay, listEdits, revertEdit, undoEdits } from "@core/edits/edits";
+import { deletePlays, editPlay, editPlays, listEdits, revertEdit, revertEdits, undoEdits } from "@core/edits/edits";
 import { clearKeptApart, keepApart, listMerges, mergeItems, searchMergeable, undoMerges, unmerge } from "@core/edits/merges";
 import { findDuplicates } from "@core/edits/duplicates";
 import type {
@@ -8,6 +8,7 @@ import type {
   ArtistDetail,
   EditsApi,
   ListPlaysOptions,
+  PlayFilter,
   DateRange,
   EnrichmentStatus,
   Granularity,
@@ -66,6 +67,7 @@ export class EngineStats implements StatsApi {
 
   insights() { return this.engine.insights(); }
   listPlays(opts: ListPlaysOptions) { return this.engine.listPlays(opts); }
+  matchPlays(filter: PlayFilter, limit: number) { return this.engine.matchPlays(filter, limit); }
 
   async trackPlaysInRange(trackKey: string, range: DateRange): Promise<number> {
     return (await this.engine.trackDetail(trackKey, range)).plays ?? 0;
@@ -115,9 +117,11 @@ export function makeEditsApi(db: DbAdapter, timeZone: () => string, after: () =>
   return {
     deletePlays: (ids) => done(deletePlays(db, ids, { timeZone: timeZone() })),
     editPlay: (id, patch) => done(editPlay(db, id, patch, { timeZone: timeZone() })),
+    editPlays: (ids, patch) => done(editPlays(db, ids, patch, { timeZone: timeZone() })),
     undo: (token) => done(undoEdits(db, token, { timeZone: timeZone() })),
     list: () => listEdits(db),
     revert: (uid) => done(revertEdit(db, uid, { timeZone: timeZone() })),
+    revertMany: (uids) => done(revertEdits(db, uids, { timeZone: timeZone() })),
     duplicates: (kinds) => findDuplicates(db, { kinds }),
     merge: (target, sources, reason) => done(mergeItems(db, target, sources, { reason })),
     keepApart: (items) => done(keepApart(db, items)),

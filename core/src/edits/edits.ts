@@ -196,13 +196,14 @@ export async function getEdit(db: DbAdapter, uid: string): Promise<EditRecord | 
   return r ?? null;
 }
 
-/** The edit record whose result is this play, if any. */
-async function editProducing(db: DbAdapter, p: { track_key: string; ts: number; source: string }): Promise<EditRecord | null> {
-  const [r] = await db.select<EditRecord>(
-    `SELECT ${COLS.join(", ")} FROM play_edits WHERE kind = 'edit' AND new_track_key = ? AND new_ts = ? AND source = ?`,
-    [p.track_key, p.ts, p.source],
-  );
-  return r ?? null;
+async function getEdits(db: DbAdapter, uids: readonly string[]): Promise<Map<string, EditRecord>> {
+  const out = new Map<string, EditRecord>();
+  for (let i = 0; i < uids.length; i += 500) {
+    const chunk = uids.slice(i, i + 500);
+    const rows = await db.select<EditRecord>(`SELECT ${COLS.join(", ")} FROM play_edits WHERE uid IN (${chunk.map(() => "?").join(",")})`, chunk);
+    for (const r of rows) out.set(r.uid, r);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- record transitions
@@ -273,14 +274,53 @@ export interface EditOptions {
   now?: number;
 }
 
+/**
+ * Most streams one action may change. Each changed stream is one record
+ * that every device keeps re-applying and that the sync server stores
+ * (about three D1 row writes each, against the free plan's 100k a day,
+ * and one sync round uploads at most 5,000).
+ */
+export const MAX_BULK = 5000;
+
+function tooMany(n: number): Error {
+  return new Error(`That's ${n.toLocaleString("en-GB")} streams. One change can cover up to ${MAX_BULK.toLocaleString("en-GB")}; narrow the filter and do it in parts.`);
+}
+
+/** The edit records whose results are these plays, by play_id (one query per 300 plays). */
+async function producingMap(db: DbAdapter, plays: readonly RawPlay[]): Promise<Map<number, EditRecord>> {
+  const out = new Map<number, EditRecord>();
+  for (let i = 0; i < plays.length; i += 300) {
+    const chunk = plays.slice(i, i + 300).map((p) => p.play_id);
+    const rows = await db.select<EditRecord & { pid: number }>(
+      `SELECT p.play_id AS pid, ${COLS.map((c) => `e.${c}`).join(", ")}
+         FROM play_edits e JOIN plays p ON ${IS_EDITED_ROW}
+        WHERE e.kind = 'edit' AND p.play_id IN (${chunk.map(() => "?").join(",")})`,
+      chunk,
+    );
+    for (const { pid, ...r } of rows) out.set(pid, r);
+  }
+  return out;
+}
+
+function freshRecord(p: RawPlay, kind: EditRecord["kind"], now: number): EditRecord {
+  return {
+    uid: newUid(), kind, track_key: p.track_key, ts: p.ts, source: p.source, ms_played: p.ms_played,
+    snapshot: JSON.stringify(snapshotOf(p)), new_track_key: null, new_ts: null, new_ts_local: null, new_ms_played: null,
+    new_track_name: null, new_artist_name: null, new_album_name: null, created_at: now, updated_at: now, pending: 1,
+  };
+}
+
 /** Deletes plays by play_id. Returns an undo token. */
 export async function deletePlays(db: DbAdapter, playIds: readonly number[], opts: EditOptions = {}): Promise<UndoToken & { deleted: number }> {
   const now = opts.now ?? Date.now();
-  const plays = await loadPlays(db, [...new Set(playIds)]);
+  const ids = [...new Set(playIds)];
+  if (ids.length > MAX_BULK) throw tooMany(ids.length);
+  const plays = await loadPlays(db, ids);
+  const prods = await producingMap(db, plays);
   const stmts: Stmt[] = [];
   const token: UndoToken = { changes: [] };
   for (const p of plays) {
-    const prod = await editProducing(db, p);
+    const prod = prods.get(p.play_id) ?? null;
     let next: EditRecord;
     if (prod) {
       // Deleting an edited play: the record becomes a delete of the original
@@ -288,11 +328,7 @@ export async function deletePlays(db: DbAdapter, playIds: readonly number[], opt
       next = { ...prod, kind: "delete", updated_at: now, pending: 1 };
       token.changes.push({ uid: prod.uid, before: prod });
     } else {
-      next = {
-        uid: newUid(), kind: "delete", track_key: p.track_key, ts: p.ts, source: p.source, ms_played: p.ms_played,
-        snapshot: JSON.stringify(snapshotOf(p)), new_track_key: null, new_ts: null, new_ts_local: null, new_ms_played: null,
-        new_track_name: null, new_artist_name: null, new_album_name: null, created_at: now, updated_at: now, pending: 1,
-      };
+      next = freshRecord(p, "delete", now);
       token.changes.push({ uid: next.uid, before: null });
     }
     stmts.push(...transitionStmts(prod, next));
@@ -311,6 +347,98 @@ export interface PlayPatch {
   msPlayed?: number;
 }
 
+/** One change applied to many plays. Fields left out keep each play's own value. */
+export interface BulkPatch {
+  /** Move every play to this track (must exist in `tracks`). */
+  trackKey?: string;
+  /** Move every play's time by this much (ms, may be negative). For a wrong clock or timezone. */
+  shiftMs?: number;
+  /** Set every play's listened length. */
+  msPlayed?: number;
+  /** Set every play's listened length to its (new) track's full length; plays of tracks with no known length keep theirs. */
+  fullLength?: boolean;
+}
+
+interface TrackInfo { name: string; artist_name: string; album_name: string | null; duration_ms: number | null }
+
+async function trackInfo(db: DbAdapter, keys: readonly string[]): Promise<Map<string, TrackInfo>> {
+  const out = new Map<string, TrackInfo>();
+  const uniq = [...new Set(keys)];
+  for (let i = 0; i < uniq.length; i += 500) {
+    const chunk = uniq.slice(i, i + 500);
+    const rows = await db.select<TrackInfo & { track_key: string }>(
+      `SELECT track_key, name, artist_name, album_name, duration_ms FROM tracks WHERE track_key IN (${chunk.map(() => "?").join(",")})`,
+      chunk,
+    );
+    for (const { track_key, ...t } of rows) out.set(track_key, t);
+  }
+  return out;
+}
+
+interface Target { play: RawPlay; prod: EditRecord | null; trackKey: string; ts: number; msPlayed: number; track: TrackInfo }
+
+/**
+ * Plays whose new identity would land on (or within the export/API dedup
+ * tolerance of) another stream of the same track, or another edit's
+ * original. Those would fight each other on every re-apply, so they are
+ * refused. One query per 300 plays.
+ */
+async function clashes(db: DbAdapter, targets: readonly Target[]): Promise<Set<number>> {
+  const out = new Set<number>();
+  const moved = targets.filter((t) => t.trackKey !== t.play.track_key || t.ts !== t.play.ts);
+  for (let i = 0; i < moved.length; i += 300) {
+    const chunk = moved.slice(i, i + 300);
+    const values = chunk.map(() => "(?, ?, ?, ?)").join(", ");
+    const params: SqlValue[] = chunk.flatMap((t) => [t.play.play_id, t.trackKey, t.ts, t.prod?.uid ?? ""]);
+    const rows = await db.select<{ pid: number }>(
+      `WITH n(pid, tk, ts, uid) AS (VALUES ${values})
+       SELECT n.pid FROM n JOIN plays p ON p.track_key = n.tk AND p.ts BETWEEN n.ts - ${TOL} AND n.ts + ${TOL} WHERE p.play_id <> n.pid
+       UNION
+       SELECT n.pid FROM n JOIN play_edits e ON e.track_key = n.tk AND e.ts BETWEEN n.ts - ${TOL} AND n.ts + ${TOL} WHERE e.uid <> n.uid`,
+      params,
+    );
+    for (const r of rows) out.add(r.pid);
+  }
+  // Two selected plays landing on each other.
+  const byTrack = new Map<string, number[]>();
+  for (const t of targets) (byTrack.get(t.trackKey) ?? byTrack.set(t.trackKey, []).get(t.trackKey)!).push(t.ts);
+  for (const t of moved) {
+    const near = byTrack.get(t.trackKey)!.filter((x) => Math.abs(x - t.ts) <= TOL);
+    if (near.length > 1) out.add(t.play.play_id);
+  }
+  return out;
+}
+
+/** Statements moving one play to its target, the undo entry, and whether the record was dropped (needs a revocation). */
+function planEdit(t: Target, now: number, conv: LocalTimeConverter): { stmts: Stmt[]; change: UndoToken["changes"][number]; dropped: string | null } {
+  const { play: p, prod } = t;
+  const base: EditRecord = prod ?? freshRecord(p, "edit", now);
+  const next: EditRecord = {
+    ...base,
+    kind: "edit",
+    new_track_key: t.trackKey,
+    new_ts: t.ts,
+    new_ts_local: t.ts === p.ts ? p.ts_local : conv.toLocal(t.ts),
+    new_ms_played: t.msPlayed,
+    new_track_name: t.track.name,
+    new_artist_name: t.track.artist_name,
+    new_album_name: t.track.album_name,
+    updated_at: now,
+    pending: 1,
+  };
+  // Editing a play back to exactly its original: drop the record instead.
+  const isOriginal = next.new_track_key === base.track_key && next.new_ts === base.ts && next.new_ms_played === base.ms_played;
+  return {
+    stmts: transitionStmts(prod, isOriginal ? null : next),
+    change: { uid: base.uid, before: prod },
+    dropped: isOriginal && prod ? prod.uid : null,
+  };
+}
+
+function revocationStmt(uid: string, at: number): Stmt {
+  return { sql: "INSERT INTO play_edit_revocations(uid, at) VALUES (?, ?) ON CONFLICT(uid) DO UPDATE SET at = excluded.at", params: [uid, at] };
+}
+
 /** Edits one play. Returns an undo token, or null when nothing changed. */
 export async function editPlay(db: DbAdapter, playId: number, patch: PlayPatch, opts: EditOptions = {}): Promise<UndoToken | null> {
   const now = opts.now ?? Date.now();
@@ -321,43 +449,67 @@ export async function editPlay(db: DbAdapter, playId: number, patch: PlayPatch, 
   const msPlayed = Math.max(0, Math.round(patch.msPlayed ?? p.ms_played));
   if (!Number.isFinite(ts) || ts <= 0) throw new Error("Invalid date.");
   if (trackKey === p.track_key && ts === p.ts && msPlayed === p.ms_played) return null;
-  const [track] = await db.select<{ name: string; artist_name: string; album_name: string | null }>(
-    "SELECT name, artist_name, album_name FROM tracks WHERE track_key = ?",
-    [trackKey],
-  );
+  const track = (await trackInfo(db, [trackKey])).get(trackKey);
   if (!track) throw new Error("Unknown track.");
   if (trackKey !== p.track_key || ts !== p.ts) {
     const [clash] = await db.select<{ n: number }>("SELECT COUNT(*) AS n FROM plays WHERE track_key = ? AND ts = ? AND source = ?", [trackKey, ts, p.source]);
     if (clash?.n) throw new Error("There is already a stream of that track at exactly that time.");
   }
-  const prod = await editProducing(db, p);
-  const base: EditRecord = prod ?? {
-    uid: newUid(), kind: "edit", track_key: p.track_key, ts: p.ts, source: p.source, ms_played: p.ms_played,
-    snapshot: JSON.stringify(snapshotOf(p)), new_track_key: null, new_ts: null, new_ts_local: null, new_ms_played: null,
-    new_track_name: null, new_artist_name: null, new_album_name: null, created_at: now, updated_at: now, pending: 1,
-  };
-  const next: EditRecord = {
-    ...base,
-    kind: "edit",
-    new_track_key: trackKey,
-    new_ts: ts,
-    new_ts_local: ts === p.ts ? p.ts_local : new LocalTimeConverter(opts.timeZone).toLocal(ts),
-    new_ms_played: msPlayed,
-    new_track_name: track.name,
-    new_artist_name: track.artist_name,
-    new_album_name: track.album_name,
-    updated_at: now,
-    pending: 1,
-  };
-  // Editing a play back to exactly its original: drop the record instead.
-  const isOriginal = next.new_track_key === base.track_key && next.new_ts === base.ts && next.new_ms_played === base.ms_played;
-  await db.transaction([...transitionStmts(prod, isOriginal ? null : next), ...APPLY_EDITS, BUMP_DATA_REV]);
-  if (isOriginal && prod) await queueRevocation(db, prod.uid, now);
-  return { changes: [{ uid: base.uid, before: prod }] };
+  const prod = (await producingMap(db, [p])).get(p.play_id) ?? null;
+  const plan = planEdit({ play: p, prod, trackKey, ts, msPlayed, track }, now, new LocalTimeConverter(opts.timeZone));
+  await db.transaction([...plan.stmts, ...(plan.dropped ? [revocationStmt(plan.dropped, now)] : []), ...APPLY_EDITS, BUMP_DATA_REV]);
+  return { changes: [plan.change] };
 }
 
-async function queueRevocation(db: DbAdapter, uid: string, at: number) {
-  await db.transaction([{ sql: "INSERT INTO play_edit_revocations(uid, at) VALUES (?, ?) ON CONFLICT(uid) DO UPDATE SET at = excluded.at", params: [uid, at] }]);
+/** What a bulk edit did. `skipped` were left alone because they'd have landed on another stream. */
+export interface BulkEditResult extends UndoToken {
+  edited: number;
+  unchanged: number;
+  skipped: number;
+}
+
+/**
+ * Applies one change to many plays in a single transaction (and so one
+ * sync upload of their records). Plays the change wouldn't alter are
+ * left out; plays that would collide with another stream are skipped
+ * and counted.
+ */
+export async function editPlays(db: DbAdapter, playIds: readonly number[], patch: BulkPatch, opts: EditOptions = {}): Promise<BulkEditResult> {
+  const now = opts.now ?? Date.now();
+  const ids = [...new Set(playIds)];
+  if (ids.length > MAX_BULK) throw tooMany(ids.length);
+  const shift = Math.round(patch.shiftMs ?? 0);
+  if (!Number.isFinite(shift) || Math.abs(shift) > 366 * 86_400_000) throw new Error("Shift by at most a year.");
+  if (patch.msPlayed !== undefined && !(patch.msPlayed >= 0 && patch.msPlayed <= 24 * 3_600_000)) throw new Error("Invalid length.");
+  const plays = await loadPlays(db, ids);
+  const tracks = await trackInfo(db, [...plays.map((p) => p.track_key), ...(patch.trackKey ? [patch.trackKey] : [])]);
+  if (patch.trackKey && !tracks.has(patch.trackKey)) throw new Error("Unknown track.");
+  const prods = await producingMap(db, plays);
+  const targets: Target[] = [];
+  let unchanged = 0;
+  for (const p of plays) {
+    const trackKey = patch.trackKey ?? p.track_key;
+    const track = tracks.get(trackKey)!;
+    const ts = p.ts + shift;
+    let msPlayed = p.ms_played;
+    if (patch.fullLength) msPlayed = track.duration_ms ?? p.ms_played;
+    else if (patch.msPlayed !== undefined) msPlayed = Math.round(patch.msPlayed);
+    if (trackKey === p.track_key && ts === p.ts && msPlayed === p.ms_played) { unchanged++; continue; }
+    targets.push({ play: p, prod: prods.get(p.play_id) ?? null, trackKey, ts, msPlayed, track });
+  }
+  const bad = await clashes(db, targets);
+  const conv = new LocalTimeConverter(opts.timeZone);
+  const stmts: Stmt[] = [];
+  const token: UndoToken = { changes: [] };
+  for (const t of targets) {
+    if (bad.has(t.play.play_id)) continue;
+    const plan = planEdit(t, now, conv);
+    stmts.push(...plan.stmts);
+    if (plan.dropped) stmts.push(revocationStmt(plan.dropped, now));
+    token.changes.push(plan.change);
+  }
+  if (token.changes.length) await db.transaction([...stmts, ...APPLY_EDITS, BUMP_DATA_REV]);
+  return { ...token, edited: token.changes.length, unchanged, skipped: bad.size };
 }
 
 /** Reverses the operations an undo token came from (newest first). */
@@ -365,20 +517,28 @@ export async function undoEdits(db: DbAdapter, token: UndoToken, opts: EditOptio
   const now = opts.now ?? Date.now();
   const stmts: Stmt[] = [];
   const revoke: string[] = [];
+  const curs = await getEdits(db, token.changes.map((c) => c.uid));
   for (const ch of [...token.changes].reverse()) {
-    const cur = await getEdit(db, ch.uid);
+    const cur = curs.get(ch.uid) ?? null;
     const next = ch.before ? { ...ch.before, updated_at: now, pending: 1 } : null;
     stmts.push(...transitionStmts(cur, next));
     if (!next) revoke.push(ch.uid);
     else stmts.push({ sql: "DELETE FROM play_edit_revocations WHERE uid = ?", params: [ch.uid] });
   }
-  stmts.push(...revoke.map((uid) => ({ sql: "INSERT INTO play_edit_revocations(uid, at) VALUES (?, ?) ON CONFLICT(uid) DO UPDATE SET at = excluded.at", params: [uid, now] as SqlValue[] })));
+  stmts.push(...revoke.map((uid) => revocationStmt(uid, now)));
   await db.transaction([...stmts, ...APPLY_EDITS, BUMP_DATA_REV]);
 }
 
 /** Permanently reverts an edit or deletion (restores the original play). */
 export async function revertEdit(db: DbAdapter, uid: string, opts: EditOptions = {}): Promise<void> {
   await undoEdits(db, { changes: [{ uid, before: null }] }, opts);
+}
+
+/** Reverts many edits or deletions at once (History's "Restore all"). */
+export async function revertEdits(db: DbAdapter, uids: readonly string[], opts: EditOptions = {}): Promise<void> {
+  const u = [...new Set(uids)];
+  if (u.length > MAX_BULK) throw tooMany(u.length);
+  if (u.length) await undoEdits(db, { changes: u.map((uid) => ({ uid, before: null })) }, opts);
 }
 
 export interface EditListItem {
@@ -391,7 +551,7 @@ export interface EditListItem {
 }
 
 /** Every edit and deletion, newest first, for the "Edited streams" list. */
-export async function listEdits(db: DbAdapter, limit = 500): Promise<EditListItem[]> {
+export async function listEdits(db: DbAdapter, limit = 20_000): Promise<EditListItem[]> {
   const rows = await db.select<EditRecord>(`SELECT ${COLS.join(", ")} FROM play_edits ORDER BY updated_at DESC LIMIT ?`, [limit]);
   return rows.map((r) => ({
     uid: r.uid,
