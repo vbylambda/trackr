@@ -98,6 +98,16 @@ try {
 
   const [{ play_id: victim }] = await page.evaluate(() => window.__trackr.worker.query("SELECT play_id FROM plays ORDER BY ts DESC LIMIT 1"));
   await page.evaluate((id) => window.__trackr.source.edits.deletePlays([id]), victim);
+  // Bulk edits: more records than one upload (100) holds, so several rounds.
+  const bulkIds = (await page.evaluate(() => window.__trackr.worker.query("SELECT play_id FROM plays ORDER BY ts DESC LIMIT 600 OFFSET 1"))).map((r) => r.play_id);
+  const bulk = await page.evaluate(async (ids) => {
+    const e = window.__trackr.source.edits;
+    const del = await e.deletePlays(ids.slice(0, 250));
+    const shift = await e.editPlays(ids.slice(250, 450), { shiftMs: 3_600_000 + 17 });
+    const full = await e.editPlays(ids.slice(450, 600), { fullLength: true });
+    return { deleted: del.deleted, shifted: shift.edited, shiftSkipped: shift.skipped, full: full.edited };
+  }, bulkIds);
+  const BULK_DELETED = 250;
   // A merge (two artists into one) travels the same way as stream edits.
   const artistsBefore = await page2.evaluate(() => window.__trackr.source.stats.topArtists({}, "plays", 5000).then((a) => a.length));
   const [keepA, dropA] = await page.evaluate(() => window.__trackr.source.stats.topArtists({}, "plays", 2).then((a) => a.map((x) => x.name)));
@@ -106,7 +116,10 @@ try {
   await page.waitForTimeout(2500); // settings are sent after a 1.5 s pause
   await page.evaluate(() => window.__trackr.syncNow());
   await page2.evaluate(() => window.__trackr.syncNow());
-  const editSynced = await page2.waitForFunction(async (n) => (await window.__trackr.source.stats.totals({})).plays === n - 1, webTotals.plays, { timeout: 30_000 }).then(() => true, () => false);
+  const editSynced = await page2.waitForFunction(async (n) => (await window.__trackr.source.stats.totals({})).plays === n - 1, webTotals.plays - BULK_DELETED, { timeout: 30_000 }).then(() => true, () => false);
+  // Every bulk change landed identically: same plays, times and lengths on both devices.
+  const fp = (pg) => pg.evaluate(() => window.__trackr.worker.query("SELECT COUNT(*) AS n, SUM(ts % 1000003) AS t, SUM(ts_local % 1000003) AS l, SUM(ms_played) AS m, COUNT(DISTINCT track_key) AS k FROM plays").then((r) => JSON.stringify(r[0])));
+  const bulkSynced = editSynced && (await fp(page)) === (await fp(page2));
   const mergeSynced = await page2.waitForFunction(async (n) => (await window.__trackr.source.stats.topArtists({}, "plays", 5000)).length === n - 1, artistsBefore, { timeout: 30_000 }).then(() => true, () => false);
   // Settings are pulled at start and when the app comes back to the front: reload to force it.
   await page2.reload();
@@ -140,6 +153,8 @@ try {
     deviceListed: devices.devices.some((d) => d.id === conn.deviceId),
     refusedAfterRevoke: /revoked|wrong|Missing/i.test(afterRevoke),
     editSyncedToSecondDevice: editSynced,
+    bulk,
+    bulkEditsIdenticalOnSecondDevice: bulkSynced,
     mergeSyncedToSecondDevice: mergeSynced,
     settingsSyncedToSecondDevice: settingsSynced,
     deviceOnlySettingStayedLocal: deviceOnlyKept,
@@ -147,7 +162,7 @@ try {
     pageErrors: errors,
   };
   console.log(JSON.stringify(result, null, 2));
-  failed = !(result.ipStrippedOnServer && result.paired && result.webPlays === expected && result.stillConnectedAfterReload && result.deviceListed && result.refusedAfterRevoke && editSynced && mergeSynced && settingsSynced && deviceOnlyKept && restored && errors.length === 0);
+  failed = !(result.ipStrippedOnServer && result.paired && result.webPlays === expected && result.stillConnectedAfterReload && result.deviceListed && result.refusedAfterRevoke && editSynced && bulkSynced && mergeSynced && settingsSynced && deviceOnlyKept && restored && errors.length === 0);
 } catch (e) {
   console.error(e);
   failed = true;

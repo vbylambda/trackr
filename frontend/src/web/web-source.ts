@@ -152,7 +152,7 @@ export async function createWebSource(opts: { file?: string; settings?: Partial<
   };
   const READS = new Set<string>(["list", "duplicates", "merges", "searchMergeable"]);
   const edits: EditsApi = {
-    deletePlays: call("deletePlays"), editPlay: call("editPlay"), undo: call("undo"), list: call("list"), revert: call("revert"),
+    deletePlays: call("deletePlays"), editPlay: call("editPlay"), editPlays: call("editPlays"), undo: call("undo"), list: call("list"), revert: call("revert"), revertMany: call("revertMany"),
     duplicates: call("duplicates"), merge: call("merge"), keepApart: call("keepApart"), undoMerge: call("undoMerge"),
     merges: call("merges"), unmerge: call("unmerge"), clearKeptApart: call("clearKeptApart"), searchMergeable: call("searchMergeable"),
     syncs: true,

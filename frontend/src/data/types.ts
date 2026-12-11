@@ -12,18 +12,27 @@ import type {
 } from "@core/stats/engine";
 import type { PlayRow } from "@core/stats/engine";
 import type { Insights, Entity, EntityKind } from "@core/stats/insights";
-import type { EditListItem, PlayPatch, UndoToken } from "@core/edits/edits";
+import type { BulkEditResult, BulkPatch, EditListItem, PlayPatch, UndoToken } from "@core/edits/edits";
 import type { MergeCandidate, MergeKind, MergeListItem, MergeRef, MergeUndoToken } from "@core/edits/merges";
 import type { DuplicateItem, DuplicateReport, DuplicateSuggestion } from "@core/edits/duplicates";
 
-export type { PlayRow, Insights, Entity, EntityKind, EditListItem, PlayPatch, UndoToken };
+export type { PlayRow, Insights, Entity, EntityKind, EditListItem, PlayPatch, UndoToken, BulkPatch, BulkEditResult };
 export type { MergeCandidate, MergeKind, MergeListItem, MergeRef, MergeUndoToken, DuplicateItem, DuplicateReport, DuplicateSuggestion };
 
-export interface ListPlaysOptions {
+export interface PlayFilter {
   range?: DateRange;
   q?: string;
   trackKey?: string;
   artistName?: string;
+  /** "export" or "api" (live sync). */
+  source?: string;
+  /** Only plays shorter than this (ms). */
+  maxMs?: number;
+  /** Only plays edited by hand. */
+  edited?: boolean;
+}
+
+export interface ListPlaysOptions extends PlayFilter {
   beforeTs?: number;
   beforeId?: number;
   limit?: number;
@@ -33,9 +42,13 @@ export interface ListPlaysOptions {
 export interface EditsApi {
   deletePlays(playIds: number[]): Promise<UndoToken & { deleted: number }>;
   editPlay(playId: number, patch: PlayPatch): Promise<UndoToken | null>;
+  /** One change to many plays (up to MAX_BULK), one undo token. */
+  editPlays(playIds: number[], patch: BulkPatch): Promise<BulkEditResult>;
   undo(token: UndoToken): Promise<void>;
   list(): Promise<EditListItem[]>;
   revert(uid: string): Promise<void>;
+  /** Restores many edits/deletions at once. */
+  revertMany(uids: string[]): Promise<void>;
   /** Shown when edits can't reach other devices yet (e.g. the server needs redeploying). */
   syncNote?(): Promise<string | null>;
   /** True when changes are sent to a sync server (cloud mode); drives the "not synced yet" hint. */
@@ -185,6 +198,8 @@ export interface StatsApi {
   insights(): Promise<Insights>;
   /** Raw plays for the stream editor, newest first. */
   listPlays(opts: ListPlaysOptions): Promise<PlayRow[]>;
+  /** Every play matching the filters (ids newest first, up to `limit`) and the true total, for "select all matching". */
+  matchPlays(filter: PlayFilter, limit: number): Promise<{ ids: number[]; total: number }>;
   /** Plays of one track in a range; used for "played N times this month" on now playing. */
   trackPlaysInRange(trackKey: string, range: DateRange): Promise<number>;
 }

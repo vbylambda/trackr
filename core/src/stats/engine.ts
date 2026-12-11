@@ -109,6 +109,23 @@ const CANON = "coalesce(t.canon_key, t.track_key)";
  * `p.track_key IN (...)`: every track that counts as the same track as the
  * parameter, merged ones included. Takes the track key twice.
  */
+/** The play is the result of a manual edit (stream editor). Alias of plays is `p`. */
+const EDITED_ROW = "EXISTS (SELECT 1 FROM play_edits e WHERE e.kind = 'edit' AND e.new_track_key = p.track_key AND e.new_ts = p.ts AND e.source = p.source)";
+
+/** The stream editor's filters. */
+export interface PlayFilter {
+  range?: DateRange;
+  q?: string;
+  trackKey?: string;
+  artistName?: string;
+  /** "export" or "api" (live sync). */
+  source?: string;
+  /** Only plays shorter than this (ms), e.g. ones under the counting minimum. */
+  maxMs?: number;
+  /** Only plays that were edited by hand. */
+  edited?: boolean;
+}
+
 const sameTrack = () => `p.track_key IN (
   SELECT track_key FROM tracks WHERE track_key = (SELECT coalesce(canon_key, track_key) FROM tracks WHERE track_key = ?)
   UNION ALL SELECT track_key FROM tracks WHERE canon_key = (SELECT coalesce(canon_key, track_key) FROM tracks WHERE track_key = ?))`;
@@ -171,12 +188,8 @@ export class StatsEngine {
     return value;
   }
 
-  /**
-   * Raw plays for the stream editor, newest first. Ignores the counting
-   * filter (so short and private plays can be found and fixed too).
-   * `q` matches track, artist or album name.
-   */
-  async listPlays(opts: { range?: DateRange; q?: string; trackKey?: string; artistName?: string; beforeTs?: number; beforeId?: number; limit?: number } = {}): Promise<PlayRow[]> {
+  /** WHERE clause for the stream editor's filters. Aliases: plays `p`, tracks `t`. */
+  private playsWhere(opts: PlayFilter): { sql: string; params: SqlValue[] } {
     const parts: string[] = [];
     const params: SqlValue[] = [];
     const r = opts.range ?? {};
@@ -189,6 +202,21 @@ export class StatsEngine {
       parts.push("(t.name LIKE ? ESCAPE '\\' OR t.artist_name LIKE ? ESCAPE '\\' OR t.album_name LIKE ? ESCAPE '\\')");
       params.push(like, like, like);
     }
+    if (opts.source) { parts.push("p.source = ?"); params.push(opts.source); }
+    if (opts.maxMs !== undefined) { parts.push("p.ms_played < ?"); params.push(opts.maxMs); }
+    if (opts.edited) parts.push(EDITED_ROW);
+    return { sql: parts.length ? parts.join(" AND ") : "1", params };
+  }
+
+  /**
+   * Raw plays for the stream editor, newest first. Ignores the counting
+   * filter (so short and private plays can be found and fixed too).
+   * `q` matches track, artist or album name.
+   */
+  async listPlays(opts: PlayFilter & { beforeTs?: number; beforeId?: number; limit?: number } = {}): Promise<PlayRow[]> {
+    const w = this.playsWhere(opts);
+    const parts = [w.sql];
+    const params = [...w.params];
     if (opts.beforeTs !== undefined) {
       parts.push("(p.ts < ? OR (p.ts = ? AND p.play_id < ?))");
       params.push(opts.beforeTs, opts.beforeTs, opts.beforeId ?? Number.MAX_SAFE_INTEGER);
@@ -197,12 +225,24 @@ export class StatsEngine {
       `SELECT p.play_id AS playId, p.ts, p.ts_local AS tsLocal, p.ms_played AS msPlayed, p.ms_estimated AS estimated,
               p.source, p.platform, p.track_key AS trackKey, t.name, t.artist_name AS artistName, t.album_name AS albumName,
               t.duration_ms AS durationMs, al.image_small AS imageSmall,
-              EXISTS (SELECT 1 FROM play_edits e WHERE e.kind = 'edit' AND e.new_track_key = p.track_key AND e.new_ts = p.ts AND e.source = p.source) AS edited
+              ${EDITED_ROW} AS edited
          FROM plays p JOIN tracks t ON t.track_key = p.track_key LEFT JOIN albums al ON al.album_id = t.album_id
-        WHERE ${parts.length ? parts.join(" AND ") : "1"}
+        WHERE ${parts.join(" AND ")}
         ORDER BY p.ts DESC, p.play_id DESC LIMIT ?`,
       [...params, opts.limit ?? 100],
     );
+  }
+
+  /**
+   * Every play matching the stream editor's filters, for "select all
+   * matching": play ids, newest first, up to `limit`, plus the true total.
+   */
+  async matchPlays(opts: PlayFilter, limit: number): Promise<{ ids: number[]; total: number }> {
+    const w = this.playsWhere(opts);
+    const from = `FROM plays p JOIN tracks t ON t.track_key = p.track_key WHERE ${w.sql}`;
+    const [c] = await this.db.select<{ n: number }>(`SELECT COUNT(*) AS n ${from}`, w.params);
+    const rows = await this.db.select<{ id: number }>(`SELECT p.play_id AS id ${from} ORDER BY p.ts DESC, p.play_id DESC LIMIT ?`, [...w.params, limit]);
+    return { ids: rows.map((r) => r.id), total: c?.n ?? 0 };
   }
 
   private revRead: Promise<number> | null = null;

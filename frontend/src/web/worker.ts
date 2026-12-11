@@ -33,7 +33,7 @@ let sentLog: PlayLogData | null = null;
 let sentToken = 0;
 
 export type EditMethod =
-  | "deletePlays" | "editPlay" | "undo" | "list" | "revert"
+  | "deletePlays" | "editPlay" | "editPlays" | "undo" | "list" | "revert" | "revertMany"
   | "duplicates" | "merge" | "keepApart" | "undoMerge" | "merges" | "unmerge" | "clearKeptApart" | "searchMergeable";
 let lastRev = -1;
 let cloud: CloudClient | null = null;

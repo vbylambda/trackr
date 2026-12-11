@@ -909,3 +909,86 @@ input[type="range"] { width: 180px; accent-color: var(--accent); }
 .merge-hist ul li .rank-name { color: var(--text); }
 /* A dialog's own buttons matter more than an earlier toast. */
 body:has(.modal-back) .toast { visibility: hidden; }
+
+/* ================================================================ stream editor: bulk selection (Dec 11, 2026) */
+.streams-bar { align-items: center; }
+.streams-dates { display: flex; gap: 10px; }
+.streams-dates .date-f { grid-auto-flow: column; align-items: center; gap: 6px; }
+.streams-dates input[type="date"] { height: 36px; padding: 0 8px; border-radius: 10px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); color: var(--text); color-scheme: dark; }
+.streams-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-basis: 100%; }
+.streams-chips .chip { border: 1px solid var(--line); }
+.link-btn.accent { color: var(--accent-text); font-weight: 600; }
+.link-btn.accent:hover { color: #fff; }
+.link-btn:disabled { opacity: 0.5; pointer-events: none; }
+.stream-head { min-height: 40px; flex-wrap: wrap; row-gap: 4px; }
+.stream-head-sel { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--text); }
+.stream-hint { margin-left: auto; color: var(--dim); font-size: 0.74rem; }
+.hint-touch { display: none; }
+@media (pointer: coarse) { .hint-fine { display: none; } .hint-touch { display: inline; } }
+body:has(.sel-bar) .fab-search { display: none; }
+
+/* checkboxes: tinted fill and a white tick (no dark marks on the accent colour) */
+.cb input { appearance: none; -webkit-appearance: none; width: 18px; height: 18px; margin: 0; border-radius: 5px; border: 1.5px solid rgba(255, 255, 255, 0.38); background: transparent; display: grid; place-items: center; transition: background var(--t), border-color var(--t); }
+.cb input:hover { border-color: rgba(255, 255, 255, 0.6); }
+.cb input:checked, .cb input:indeterminate { background: rgb(var(--accent-rgb) / 0.4); border-color: rgb(var(--accent-rgb)); }
+.cb input:checked::after { content: ""; width: 5px; height: 9px; border: solid #fff; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+.cb input:indeterminate::after { content: ""; width: 8px; height: 2px; border-radius: 1px; background: #fff; }
+.cb input:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.cb input:disabled { opacity: 0.5; }
+
+/* day groups */
+.stream-list > li.stream-day { display: block; padding: 0; min-height: 0; border-top: 0; }
+.stream-list > li.stream-day:hover { background: none; }
+.stream-day-h { display: flex; align-items: center; gap: 12px; padding: 10px var(--pad) 6px; font-size: 0.78rem; font-weight: 650; color: var(--muted); letter-spacing: 0.02em; border-top: 1px solid var(--line); }
+.stream-list > li.stream-day:first-child .stream-day-h { border-top: 0; }
+.stream-day > ul > li { cursor: pointer; }
+.stream-day > ul > li:first-child { border-top: 1px solid rgba(255, 255, 255, 0.035); }
+.streams-card.selecting .stream-day > ul > li { -webkit-user-select: none; user-select: none; }
+@media (pointer: coarse) { .stream-day > ul > li { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
+.stream-meta > .num { color: var(--text); }
+.stream-sub-phone { display: none; }
+.stream-sub-phone .tag { height: 16px; font-size: 0.6rem; }
+
+/* selection bar */
+.sel-bar { position: fixed; z-index: 65; left: calc(50% + var(--sidebar, 0px) / 2); bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 8px; border-radius: 14px; color: var(--text); animation: sel-in 180ms var(--ease); }
+.sel-n { font-size: 0.92rem; margin-right: 6px; white-space: nowrap; }
+.sel-n b { color: #fff; }
+@keyframes sel-in { from { opacity: 0; transform: translate(-50%, 10px); } }
+.streams-card.selecting { margin-bottom: 72px; }
+body:has(.sel-bar) .toast { bottom: calc(88px + env(safe-area-inset-bottom)); }
+
+/* dialogs */
+.modal-act .act-left { margin-right: auto; }
+.bulk-shift { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.86rem; color: var(--muted); }
+.bulk-shift .input { width: 80px; }
+
+/* history groups */
+.stream-list.edited > li.hist-group { display: block; padding: 0; }
+.hist-group-h { display: flex; align-items: center; gap: 12px; padding: 8px var(--pad); min-height: 58px; }
+.hist-group-t { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; text-align: left; color: var(--text); }
+.hist-group-t svg { color: var(--muted); flex: none; }
+.hist-group > ul { border-top: 1px solid rgba(255, 255, 255, 0.035); background: rgba(255, 255, 255, 0.02); }
+.stream-list.edited li.in-group { padding-left: calc(var(--pad) + 74px); min-height: 50px; }
+
+@media (max-width: 699px) {
+  .streams-bar { gap: 8px; }
+  .streams-dates { width: 100%; }
+  .streams-dates .date-f { flex: 1; grid-auto-flow: row; min-width: 0; }
+  .streams-dates input[type="date"] { width: 100%; min-width: 0; }
+  .streams-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--pad)); padding: 0 var(--pad); width: calc(100% + 2 * var(--pad)); }
+  .streams-chips::-webkit-scrollbar { display: none; }
+  .streams-chips .chip, .streams-chips .link-btn { flex: none; }
+  .stream-act { display: none; }
+  .stream-sub-phone { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .stream-day > ul > li { gap: 10px; }
+  .stream-head .stream-hint { flex-basis: 100%; margin-left: 36px; }
+  .cb { width: 32px; height: 40px; margin: -8px 0; }
+  .sel-bar { left: 12px; right: 12px; transform: none; bottom: calc(80px + env(safe-area-inset-bottom)); }
+  @keyframes sel-in { from { opacity: 0; transform: translateY(10px); } }
+  .sel-bar .btn { flex: 1; justify-content: center; height: 40px; }
+  .streams-card.selecting { margin-bottom: 76px; }
+  body:has(.sel-bar) .toast { bottom: calc(144px + env(safe-area-inset-bottom)); }
+  .hist-group-h { flex-wrap: wrap; }
+  .stream-list.edited li.in-group { padding-left: var(--pad); }
+}
+body:has(.modal-back) .sel-bar { visibility: hidden; }
