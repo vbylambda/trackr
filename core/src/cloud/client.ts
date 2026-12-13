@@ -135,8 +135,15 @@ export class CloudClient {
   }
 
   /** Returns the Spotify authorize URL to open in a browser; Spotify redirects back to the server. */
-  startSignIn(): Promise<{ url: string; redirect_uri: string }> {
-    return this.json("POST", "/v1/auth/start");
+  /**
+   * The Spotify authorize URL to open. Checked here because the app opens it
+   * in a browser: a misconfigured or tampered server must not be able to send
+   * the user to any other page (or a non-https scheme).
+   */
+  async startSignIn(): Promise<{ url: string; redirect_uri: string }> {
+    const r = await this.json<{ url: string; redirect_uri: string }>("POST", "/v1/auth/start");
+    if (!isSpotifyAuthorizeUrl(r?.url)) throw new Error("The sync server returned an unexpected sign-in address; not opening it.");
+    return r;
   }
 
   signOut(): Promise<unknown> {
@@ -249,5 +256,16 @@ export class CloudTokenSource implements AccessTokenSource {
       if (e instanceof CloudError && e.code === "not_signed_in") return false;
       throw e;
     }
+  }
+}
+
+/** True only for https://accounts.spotify.com/authorize?... */
+export function isSpotifyAuthorizeUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "accounts.spotify.com" && u.port === "" && u.username === "" && u.pathname === "/authorize";
+  } catch {
+    return false;
   }
 }
