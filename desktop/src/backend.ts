@@ -231,7 +231,10 @@ async function maybeAutoBackup(db: TauriSqlAdapter): Promise<void> {
 
 /** Folder picker + recursive read of every .json in it, then import. A backup is taken first. */
 export async function pickAndImportExport(opts: ImportOptions = {}) {
-  const dir = await open({ directory: true, title: "Choose your Spotify Extended Streaming History folder" });
+  // recursive: true grants the file-system scope for exactly this folder and its
+  // subfolders (Tauri adds dialog-picked paths to the scope), so the app needs
+  // no standing read access to the rest of the disk.
+  const dir = await open({ directory: true, recursive: true, title: "Choose your Spotify Extended Streaming History folder" });
   if (!dir || Array.isArray(dir)) return null;
   const files: ExportFile[] = [];
   const walk = async (path: string) => {

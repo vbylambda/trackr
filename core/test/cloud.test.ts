@@ -6,7 +6,7 @@ import { NodeSqliteAdapter } from "../src/db/node-adapter.js";
 import { migrate, kvGet } from "../src/db/schema.js";
 import { sanitizeSettings, DEFAULT_APP_SETTINGS } from "../src/settings.js";
 import { ingestPlayHistory, listSyncGaps } from "../src/spotify/sync.js";
-import { CloudTokenSource, CloudClient } from "../src/cloud/client.js";
+import { CloudTokenSource, CloudClient, isSpotifyAuthorizeUrl } from "../src/cloud/client.js";
 import { apiTrack, freshDb } from "./helpers.js";
 
 const T0 = Date.parse("2026-12-01T12:00:00Z");
@@ -72,4 +72,21 @@ test("the time zone is fixed to UK time, whatever is stored", async () => {
   const c = new LocalTimeConverter();
   assert.equal(c.toLocal(Date.UTC(2026, 6, 1, 0, 30)), Date.UTC(2026, 6, 1, 1, 30), "BST: UTC+1 in summer");
   assert.equal(c.toLocal(Date.UTC(2026, 0, 1, 0, 30)), Date.UTC(2026, 0, 1, 0, 30), "GMT in winter");
+});
+
+test("sign-in: only Spotify's https authorize page is ever opened", () => {
+  assert.ok(isSpotifyAuthorizeUrl("https://accounts.spotify.com/authorize?client_id=x&state=y"));
+  for (const bad of [
+    "javascript:alert(1)",
+    "http://accounts.spotify.com/authorize?x=1",
+    "https://accounts.spotify.com.evil.example/authorize",
+    "https://evil.example/?https://accounts.spotify.com/authorize",
+    "https://user@accounts.spotify.com/authorize",
+    "https://accounts.spotify.com:444/authorize",
+    "https://accounts.spotify.com/logout",
+    "file:///C:/Windows/System32/calc.exe",
+    "",
+    null,
+    42,
+  ]) assert.equal(isSpotifyAuthorizeUrl(bad), false, String(bad));
 });

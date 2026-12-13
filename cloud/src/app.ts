@@ -303,8 +303,17 @@ const CORS: Record<string, string> = {
   "Access-Control-Max-Age": "86400",
 };
 
+/** Sent on every response: no MIME sniffing, no framing, no referrer. */
+export const SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+};
+/** The sign-in pages are static text: no scripts, no external loads, no framing. */
+const HTML_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
+  return rawJson(JSON.stringify(body), status);
 }
 function rawJson(body: string, status = 200): Response {
   return new Response(body, { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
@@ -318,7 +327,7 @@ function html(title: string, message: string, status = 200): Response {
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>
 <body style="font:16px system-ui;background:#111;color:#eee;display:grid;place-items:center;min-height:90vh;margin:0">
 <main style="max-width:32rem;padding:2rem"><h1 style="font-size:1.4rem">${esc(title)}</h1><p>${esc(message)}</p></main>`,
-    { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+    { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": HTML_CSP } },
   );
 }
 
@@ -697,19 +706,23 @@ function errorResponse(e: unknown): Response {
   if (e instanceof AuthError) return err(e.code === "not_signed_in" ? 409 : 502, e.code ?? "auth_error", e.message);
   const status = (e as { status?: number }).status;
   if (status === 429) return err(503, "rate_limited", (e as Error).message);
+  // Details go to the log (wrangler tail), not to the caller: database and
+  // runtime errors can describe the schema or internals.
   console.error(e);
-  return err(500, "internal", (e as Error).message ?? String(e));
+  return err(500, "internal", "Something went wrong on the server. Details are in its log (wrangler tail).");
 }
 
 /** Applies the CORS allowlist to a response (see Env.ALLOWED_ORIGINS). */
 export function applyCors(req: Request, env: Env, res: Response): Response {
   const list = (env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (!list.length) return res;
-  const origin = req.headers.get("Origin");
   const h = new Headers(res.headers);
-  if (origin && list.includes(origin)) h.set("Access-Control-Allow-Origin", origin);
-  else h.delete("Access-Control-Allow-Origin");
-  h.append("Vary", "Origin");
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!h.has(k)) h.set(k, v);
+  if (list.length) {
+    const origin = req.headers.get("Origin");
+    if (origin && list.includes(origin)) h.set("Access-Control-Allow-Origin", origin);
+    else h.delete("Access-Control-Allow-Origin");
+    h.append("Vary", "Origin");
+  }
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
 }
 
