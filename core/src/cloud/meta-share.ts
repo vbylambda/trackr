@@ -6,8 +6,8 @@ import { CloudError, type CloudClient } from "./client.js";
 /**
  * Artwork and track details shared through the sync server.
  *
- * Without a batch endpoint, Spotify costs one request per track and one per
- * artist, so a big library takes hours to fill in, and every device used to
+ * Spotify's quota counts every item looked up, so a big library takes hours
+ * to fill in, and every device used to
  * do it again. Now whichever device looks an item up sends the result to the
  * server, and the others take it from there instead of asking Spotify.
  *

@@ -91,10 +91,10 @@ test("enrichment fills most-played tracks first, then artists, and pauses on lon
   const db = await freshDb();
   await importExport(db, [
     file("Streaming_History_Audio_1.json", [
-      row({ ts: "2024-01-01T00:00:00Z", spotify_track_uri: "spotify:track:rare" }),
-      row({ ts: "2024-01-02T00:00:00Z", spotify_track_uri: "spotify:track:hot" }),
-      row({ ts: "2024-01-03T00:00:00Z", spotify_track_uri: "spotify:track:hot" }),
-      row({ ts: "2024-01-04T00:00:00Z", spotify_track_uri: "spotify:track:gone" }),
+      row({ ts: "2024-01-01T00:00:00Z", spotify_track_uri: "spotify:track:rare", master_metadata_album_album_name: "Album rare" }),
+      row({ ts: "2024-01-02T00:00:00Z", spotify_track_uri: "spotify:track:hot", master_metadata_album_album_name: "Album hot" }),
+      row({ ts: "2024-01-03T00:00:00Z", spotify_track_uri: "spotify:track:hot", master_metadata_album_album_name: "Album hot" }),
+      row({ ts: "2024-01-04T00:00:00Z", spotify_track_uri: "spotify:track:gone", master_metadata_album_album_name: "Album gone" }),
     ]),
   ]);
   let limited = false;
@@ -204,8 +204,8 @@ test("enrichment: offline or signed-out errors stop the run without using up att
   const db = await freshDb();
   await importExport(db, [
     file("Streaming_History_Audio_1.json", [
-      row({ ts: "2024-01-01T00:00:00Z", spotify_track_uri: "spotify:track:a" }),
-      row({ ts: "2024-01-02T00:00:00Z", spotify_track_uri: "spotify:track:b" }),
+      row({ ts: "2024-01-01T00:00:00Z", spotify_track_uri: "spotify:track:a", master_metadata_album_album_name: "Album a" }),
+      row({ ts: "2024-01-02T00:00:00Z", spotify_track_uri: "spotify:track:b", master_metadata_album_album_name: "Album b" }),
     ]),
   ]);
   let mode: "offline" | "forbidden" | "ok" = "offline";
@@ -278,7 +278,7 @@ test("enrichment: artist photos don't wait for every track; tracks and artists t
   await importExport(db, [
     file("Streaming_History_Audio_1.json", ids.flatMap((id, i) =>
       // t1 most played, then t2, ...
-      Array.from({ length: 4 - i }, (_, k) => row({ ts: `2024-01-0${i + 1}T0${k}:00:00Z`, spotify_track_uri: `spotify:track:${id}` })))),
+      Array.from({ length: 4 - i }, (_, k) => row({ ts: `2024-01-0${i + 1}T0${k}:00:00Z`, spotify_track_uri: `spotify:track:${id}`, master_metadata_album_album_name: `Album ${id}` })))),
   ]);
   const { client, calls } = await clientWith((url) => {
     const id = url.pathname.split("/").pop()!;
@@ -355,4 +355,87 @@ test("enrichment: Spotify's long wait is kept across restarts, widens the spacin
   assert.equal(st.lastError, null);
   assert.equal(st.intervalMs, 850);
   assert.ok(MAX_INTERVAL_MS >= 1000);
+});
+
+/** An export of `albums` albums with `per` tracks each, and a Spotify that knows them. */
+async function albumLibrary(albums: number, per: number, opts: { listed?: (id: string) => boolean; albumStatus?: number } = {}) {
+  const db = await freshDb();
+  const rows = [];
+  for (let a = 0; a < albums; a++) for (let t = 0; t < per; t++) {
+    rows.push(row({
+      ts: new Date(Date.UTC(2024, 0, 1, 0, rows.length)).toISOString().replace(".000Z", "Z"),
+      spotify_track_uri: `spotify:track:a${a}t${t}`, master_metadata_track_name: `T${a}.${t}`,
+      master_metadata_album_artist_name: "Artist One", master_metadata_album_album_name: `Album ${a}`,
+    }));
+  }
+  await importExport(db, [file("Streaming_History_Audio_1.json", rows)]);
+  const album = (a: string) => ({ ...apiTrack("x", "x", A1).album, id: `alb${a}`, name: `Album ${a}` });
+  const { client, calls } = await clientWith((url) => {
+    const id = url.pathname.split("/").pop()!;
+    if (url.pathname.startsWith("/v1/tracks/")) return { status: 200, body: { ...apiTrack(id, id, A1), album: album(/^a(\d+)/.exec(id)![1]!) } };
+    if (url.pathname.startsWith("/v1/albums/")) {
+      if (opts.albumStatus) return { status: opts.albumStatus, body: { error: { message: "no" } } };
+      const a = id.slice(3);
+      const items = Array.from({ length: per + 2 }, (_, t) => `a${a}t${t}`).filter(opts.listed ?? (() => true))
+        .map((tid) => ({ id: tid, uri: `spotify:track:${tid}`, name: tid, duration_ms: 123_000, explicit: true, artists: [{ ...A1, uri: "" }, { id: "feat", name: "Guest", uri: "" }] }));
+      return { status: 200, body: { ...album(a), tracks: { items } } };
+    }
+    return { status: 200, body: { id, name: id === "feat" ? "Guest" : "Artist One", images: [] } };
+  });
+  const api = (kind: string) => calls.filter((c) => c.startsWith(`GET /v1/${kind}/`)).length;
+  const count = async (where: string) => (await db.select<{ n: number }>(`SELECT COUNT(*) AS n FROM tracks WHERE ${where}`))[0]!.n;
+  return { db, client, calls, api, count };
+}
+
+test("enrichment: one lookup per album brings all the artwork, a second fills in every track", async () => {
+  const { db, client, calls, api, count } = await albumLibrary(5, 10);
+  const q = new EnrichmentQueue(db, client, { sleep: async () => {} });
+  // Artwork for all 50 tracks after 6 requests: 5 albums and the artist's photo.
+  await q.run(6);
+  assert.equal(calls.filter((c) => c.startsWith("GET /v1/")).length, 6);
+  assert.equal(await count("album_id IS NOT NULL"), 50);
+  const s = await new StatsEngine(db).enrichmentStatus();
+  assert.deepEqual([s.tracks.withArtwork, s.tracks.enriched], [50, 5]);
+
+  const p = await q.run();
+  assert.deepEqual([p.remainingTracks, p.remainingArtists, p.failed], [0, 0, 0]);
+  assert.deepEqual([api("tracks"), api("albums")], [5, 5]);
+  assert.equal(await count("1"), 50, "album tracks that were never played are not added");
+  assert.equal(await count("duration_ms = 123000 AND explicit = 1"), 45);
+  const [f] = await db.select<{ n: number }>("SELECT COUNT(*) AS n FROM track_artists WHERE artist_id = 'feat' AND position = 1");
+  assert.equal(f!.n, 45, "featured artists are kept");
+});
+
+test("enrichment: tracks an album doesn't list, or an album that fails, fall back to single lookups", async () => {
+  const other = await albumLibrary(1, 6, { listed: (id) => !["a0t4", "a0t5"].includes(id) });
+  await new EnrichmentQueue(other.db, other.client, { sleep: async () => {} }).run();
+  assert.equal(await other.count("enriched_at IS NULL"), 0);
+  assert.equal(other.api("albums"), 1, "the album is asked for once");
+  assert.ok(other.api("tracks") <= 3);
+
+  const gone = await albumLibrary(1, 4, { albumStatus: 404 });
+  await new EnrichmentQueue(gone.db, gone.client, { sleep: async () => {} }).run();
+  assert.equal(await gone.count("enriched_at IS NULL"), 0);
+  assert.deepEqual([gone.api("albums"), gone.api("tracks")], [1, 4]);
+});
+
+test("enrichment: a relinked answer is stored under the track that was asked for", async () => {
+  const db = await freshDb();
+  await importExport(db, [file("Streaming_History_Audio_1.json", [row({ ts: "2024-01-01T00:00:00Z", spotify_track_uri: "spotify:track:old" })])]);
+  const { client, calls } = await clientWith((url) =>
+    url.pathname.startsWith("/v1/tracks/") ? { status: 200, body: apiTrack("new", "New", A1) } : { status: 200, body: { id: "ar1", name: "Artist One", images: [] } });
+  const p = await new EnrichmentQueue(db, client, { sleep: async () => {} }).run(20);
+  assert.equal(p.remainingTracks, 0);
+  assert.equal(calls.filter((c) => c.startsWith("GET /v1/tracks/")).length, 1);
+  assert.deepEqual((await db.select<{ track_key: string }>("SELECT track_key FROM tracks")).map((r) => r.track_key), ["spotify:track:old"]);
+});
+
+test("enrichment: art already found by a sync or another device is shared without a request", async () => {
+  const { db, client, calls, count } = await albumLibrary(2, 5);
+  await new EnrichmentQueue(db, client, { sleep: async () => {} }).run(3);
+  await db.execute("UPDATE tracks SET album_id = NULL WHERE enriched_at IS NULL");
+  const before = calls.length;
+  await new EnrichmentQueue(db, client, { sleep: async () => {} }).run(0);
+  assert.equal(calls.length, before);
+  assert.equal(await count("album_id IS NULL"), 0);
 });

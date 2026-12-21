@@ -831,9 +831,10 @@ export class StatsEngine {
 
   /** How far artwork/metadata enrichment has got. */
   async enrichmentStatus() {
-    const [t] = await this.db.select<{ total: number; enriched: number; failed: number; local: number }>(
+    const [t] = await this.db.select<{ total: number; enriched: number; art: number; failed: number; local: number }>(
       `SELECT COUNT(*) AS total,
               coalesce(SUM(enriched_at IS NOT NULL), 0) AS enriched,
+              coalesce(SUM(album_id IS NOT NULL AND spotify_id IS NOT NULL), 0) AS art,
               coalesce(SUM(enriched_at IS NULL AND spotify_id IS NOT NULL AND enrich_attempts >= 3), 0) AS failed,
               coalesce(SUM(spotify_id IS NULL), 0) AS local
          FROM tracks`,
@@ -843,7 +844,7 @@ export class StatsEngine {
     );
     const st = await readEnrichmentState(this.db);
     return {
-      tracks: { total: t!.total, enriched: t!.enriched, failed: t!.failed, notOnSpotify: t!.local, remaining: t!.total - t!.enriched - t!.failed - t!.local },
+      tracks: { total: t!.total, enriched: t!.enriched, withArtwork: t!.art, failed: t!.failed, notOnSpotify: t!.local, remaining: t!.total - t!.enriched - t!.failed - t!.local },
       artists: { total: a!.total, enriched: a!.enriched, remaining: a!.total - a!.enriched },
       /** Set while Spotify has asked for a wait (ms since epoch). */
       pausedUntil: st.holdUntil > Date.now() ? st.holdUntil : null,

@@ -43,7 +43,7 @@ let enrichment: EnrichmentRunner | null = null;
 
 /**
  * Artist photos and artwork for tracks that arrived without it (exports),
- * one Spotify call per item with a token from the sync server. Kicked after
+ * looked up at Spotify with a token from the sync server. Kicked after
  * each pull. (Planned to move to the server so devices don't each do it.)
  */
 function setCloud(c: CloudClient | null) {
