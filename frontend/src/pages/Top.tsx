@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Header } from "../components/Shell";
+import { CompareLink, Header } from "../components/Shell";
 import { Card, Empty, Segmented, Skeleton, SkeletonRows } from "../components/ui";
 import { Podium, RankGrid, RankList, links, type RankItem } from "../components/RankList";
 import { Icon } from "../components/Icon";
@@ -57,7 +57,7 @@ export function Top() {
   const showPodium = settings.podium && settings.topView === "list" && items.length >= 3;
   return (
     <>
-      <Header title="Top" sub={`${periodLabel(period)}${count !== null ? ` · ${fmt.num(count)} ${count === 1 ? kind.slice(0, -1) : kind}` : ""}`} period={period} by={by} />
+      <Header title="Top" right={kind === "playlists" ? undefined : <CompareLink kind={kind} period={period} />} sub={`${periodLabel(period)}${count !== null ? ` · ${fmt.num(count)} ${count === 1 ? kind.slice(0, -1) : kind}` : ""}`} period={period} by={by} />
       <div className="page">
         <div className="subnav">
           <div className="tabs" role="tablist">

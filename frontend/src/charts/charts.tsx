@@ -560,7 +560,8 @@ export interface RankLineSeries {
   id: string;
   name: string;
   color: string;
-  image: string | null;
+  /** Leave out for things without artwork, such as periods. */
+  image?: string | null;
   round?: boolean;
   /** Per-period values in display units (streams or minutes), not summed. */
   values: number[];
@@ -573,12 +574,15 @@ export interface RankLineSeries {
  * at the line ends) keeps the plot full width on a phone; tapping a legend
  * entry picks that line out and shades the area under it.
  */
-export function RankLines({ keys, series, by, granularity, cumulative }: {
+export function RankLines({ keys, series, by, granularity, cumulative, axis }: {
   keys: string[];
+  /** A series may stop short of `keys` (a period still in progress); its line then ends there. */
   series: RankLineSeries[];
   by: RankBy;
   granularity: Granularity;
   cumulative: boolean;
+  /** Labels for an x axis that isn't calendar dates, such as "Day 12". `tick` goes under the axis, `full` in the readout. */
+  axis?: { tick: (i: number) => string; full: (i: number) => string };
 }) {
   const [ref, { width }] = useSize<HTMLDivElement>();
   const fmt = useFmt();
@@ -599,9 +603,9 @@ export function RankLines({ keys, series, by, granularity, cumulative }: {
   const h = height - pad.t - pad.b;
   const x = (i: number) => pad.l + (n <= 1 ? w / 2 : (i / (n - 1)) * w);
   const y = (v: number) => pad.t + h - (v / max) * h;
-  const xl = placeXLabels(n, x, timeLabeler(keys, granularity), pad.l, pad.l + w, true);
-  const at = hover ?? n - 1;
-  const order = series.map((s, i) => ({ s, v: lines[i]![at] ?? 0 })).sort((a, b) => b.v - a.v);
+  const xl = placeXLabels(n, x, axis ? axis.tick : timeLabeler(keys, granularity), pad.l, pad.l + w, true);
+  const endOf = (i: number) => lines[i]!.length - 1;
+  const order = series.map((s, i) => ({ s, v: lines[i]![hover ?? endOf(i)] ?? null })).sort((a, b) => (b.v ?? -1) - (a.v ?? -1));
   const unit = by === "plays" ? "streams" : "min";
   const focused = series.find((s) => s.id === focus);
 
@@ -618,9 +622,9 @@ export function RankLines({ keys, series, by, granularity, cumulative }: {
               const dim = focus !== null && !on;
               return (
                 <g key={s.id} className="rl-line" style={{ opacity: dim ? 0.22 : 1 }}>
-                  {on && n > 1 && <path d={`${d}L${x(n - 1)},${pad.t + h}L${x(0)},${pad.t + h}Z`} fill={`url(#${fillId})`} />}
+                  {on && n > 1 && <path d={`${d}L${x(endOf(i))},${pad.t + h}L${x(0)},${pad.t + h}Z`} fill={`url(#${fillId})`} />}
                   <path d={d} fill="none" stroke={s.color} strokeWidth={on ? 3 : LINE_W} strokeLinejoin="round" strokeLinecap="round" />
-                  {hover === null && <Dot cx={x(n - 1)} cy={y(lines[i]![n - 1] ?? 0)} color={s.color} />}
+                  {hover === null && endOf(i) >= 0 && <Dot cx={x(endOf(i))} cy={y(lines[i]![endOf(i)]!)} color={s.color} />}
                 </g>
               );
             })}
@@ -628,7 +632,7 @@ export function RankLines({ keys, series, by, granularity, cumulative }: {
             {hover !== null && (
               <g pointerEvents="none">
                 <Crosshair x={x(hover)} y0={pad.t} y1={pad.t + h} />
-                {series.map((s, i) => <Dot key={s.id} cx={x(hover)} cy={y(lines[i]![hover] ?? 0)} color={s.color} />)}
+                {series.map((s, i) => hover <= endOf(i) && <Dot key={s.id} cx={x(hover)} cy={y(lines[i]![hover]!)} color={s.color} />)}
               </g>
             )}
             <rect x={pad.l} y={pad.t} width={w} height={h} fill="transparent" onPointerMove={(e) => setHover(pointAt(e, n))} onPointerDown={(e) => setHover(pointAt(e, n))} onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)} />
@@ -637,7 +641,7 @@ export function RankLines({ keys, series, by, granularity, cumulative }: {
         {n === 0 && <ChartEmpty />}
       </div>
       <div className="rl-head small muted">
-        {hover !== null ? <span>{fmt.dateKey(keys[hover]!, granularity)}</span> : <span>{cumulative ? "Running total at the end of the period" : `Latest ${UNIT[granularity]}`}</span>}
+        {hover !== null ? <span>{axis ? axis.full(hover) : fmt.dateKey(keys[hover]!, granularity)}</span> : <span>{cumulative ? "Running total at the end of the period" : `Latest ${UNIT[granularity]}`}</span>}
         {hover !== null && <button className="link-btn" onClick={() => setHover(null)}>Back to latest</button>}
       </div>
       <ol className="rl-legend">
@@ -648,7 +652,7 @@ export function RankLines({ keys, series, by, granularity, cumulative }: {
               onPointerEnter={(e) => e.pointerType === "mouse" && setFocus(s.id)} onPointerLeave={(e) => e.pointerType === "mouse" && setFocus(null)}>
               <Key color={s.color} line />
               <span className="rl-pos num">{i + 1}</span>
-              <Art src={s.image} name={s.name} size={26} round={s.round} />
+              {s.image !== undefined && <Art src={s.image} name={s.name} size={26} round={s.round} />}
               <span className="rl-name">{s.name}</span>
               <span className="rl-v num"><b>{fmt.num(v)}</b> {unit}</span>
             </button>

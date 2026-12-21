@@ -75,14 +75,20 @@ async function calls(s: StatsApi): Promise<[string, unknown][]> {
   const al = (await s.topAlbums({}, "plays", 2)) as { name: string; artistName: string }[];
   for (const a of top) {
     await add(`artistDetail ${a.name}`, s.artistDetail(a.name, {}));
+    await add(`itemFacts ${a.name}`, s.itemFacts({ kind: "artist", name: a.name }, RANGES[1]!));
+    await add(`itemYears ${a.name}`, s.itemYears({ kind: "artist", name: a.name }));
+    await add(`artistAlbums ${a.name}`, s.artistAlbums(a.name, {}, 10));
     await add(`artistHistory ${a.name}`, s.artistHistory(a.name, "month", {}, 1));
   }
   for (const t of tt) {
     await add(`trackDetail ${t.trackKey}`, s.trackDetail(t.trackKey, {}));
+    await add(`itemFacts ${t.trackKey}`, s.itemFacts({ kind: "track", trackKey: t.trackKey }, {}));
+    await add(`playedNext ${t.trackKey}`, s.playedNext(t.trackKey, {}, 5));
     await add(`trackHistory ${t.trackKey}`, s.trackHistory(t.trackKey, "week", {}, 1));
   }
   for (const a of al) {
     await add(`albumDetail ${a.name}`, s.albumDetail(a.artistName, a.name, {}));
+    await add(`itemFacts ${a.name}`, s.itemFacts({ kind: "album", artistName: a.artistName, name: a.name }, {}));
     await add(`albumHistory ${a.name}`, s.albumHistory(a.artistName, a.name, "month", {}, 1));
   }
   await add("playlistDetail", s.playlistDetail("liked", {}));

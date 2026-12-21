@@ -13,7 +13,7 @@ const server = await createServer({ root, configFile: `${root}/vite.config.ts`, 
 await server.listen();
 const exe = arg("executable", process.env.CHROME_PATH);
 const browser = await chromium.launch(exe ? { executablePath: exe } : {});
-const ROUTES = ["home", "top/artists", "top/tracks", "top/albums", "top/playlists", "stats", "insights/records", "insights/habits", "insights/months", "insights/milestones", "insights/charts", "streams", "settings", ...["appearance", "pages", "counting", "insights", "library", "sync", "app"].map((s) => `settings/${s}`), "DETAIL:artist", "DETAIL:track", "DETAIL:album", "DETAIL:playlist"];
+const ROUTES = ["home", "top/artists", "top/tracks", "top/albums", "top/playlists", "stats", "insights/records", "insights/habits", "insights/months", "insights/milestones", "insights/charts", "compare/artists", "compare/tracks", "compare/albums", "compare/periods", "streams", "settings", ...["appearance", "pages", "counting", "insights", "library", "sync", "app"].map((s) => `settings/${s}`), "DETAIL:artist", "DETAIL:track", "DETAIL:album", "DETAIL:playlist"];
 const sizes = (arg("sizes", "375x667,390x844")).split(",").map((s) => s.split("x").map(Number));
 let problems = 0;
 for (const [w, h] of sizes) {
