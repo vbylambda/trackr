@@ -6,7 +6,7 @@
 | `cloud/` | The always-on sync server (Cloudflare Worker + D1). It polls Spotify every 15 minutes even when your devices are off and every device syncs from it. See `cloud/README.md` for the 15-minute free setup. |
 | `desktop/` | The Tauri 2 desktop app: a frameless window that hosts the UI from `frontend/`. Ctrl+Shift+D opens a backend diagnostics screen. |
 | `frontend/` | The UI (React). Also runs on its own as a browser demo with synthetic data: `cd frontend && npm run dev`. |
-| `docs/` | The frontend design brief. |
+| `docs/` | The frontend design brief, and `releasing.md`: how updates are published. |
 
 ## One-time setup on Windows
 
@@ -20,7 +20,7 @@
 
 ```
 npm install      # once, and whenever dependencies change
-npm test         # backend tests (43); the sync server has its own: cd cloud && npm test
+npm test         # backend and release-script tests; the sync server has its own: cd cloud && npm test
 npm run dev      # opens the app with live reload
 npm run build    # builds the installer: desktop/src-tauri/target/release/bundle/nsis/Trackr_<version>_x64-setup.exe
 ```
