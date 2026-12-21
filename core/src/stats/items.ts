@@ -1,5 +1,6 @@
 import type { DbAdapter, SqlValue } from "../db/adapter.js";
 import { localDateString } from "../util/time.js";
+import { ARTIST_CREDITS, artistMatch } from "./credits.js";
 import { ALBUM_KEY, CANON, WEEKDAY, sameTrack, type DateRange } from "./engine.js";
 
 /**
@@ -93,9 +94,9 @@ export const MILESTONES = [10, 25, 50, 100, 250, 500, 1_000, 2_500, 5_000, 10_00
 
 const dayKey = (d: number) => localDateString(d * DAY);
 
-/** Predicate picking this item's plays. Aliases: plays `p`, tracks `t`. */
+/** Predicate picking this item's plays; an artist's include tracks they are featured on. Aliases: plays `p`, tracks `t`. */
 export function itemWhere(ref: ItemRef): Where {
-  if (ref.kind === "artist") return { sql: "t.artist_name = ? COLLATE NOCASE", params: [ref.name] };
+  if (ref.kind === "artist") return { sql: artistMatch("p"), params: [ref.name] };
   if (ref.kind === "track") return { sql: sameTrack(), params: [ref.trackKey, ref.trackKey] };
   return { sql: "t.artist_name = ? COLLATE NOCASE AND coalesce(t.album_name, '') = ? COLLATE NOCASE", params: [ref.artistName, ref.name] };
 }
@@ -114,14 +115,14 @@ function daysOf(db: DbAdapter, ref: ItemRef, f: Where): Promise<DayRow[]> {
 
 /** Where the item stands among everything of its kind, grouped the same way as the Top lists. */
 export async function itemRank(db: DbAdapter, ref: ItemRef, f: Where): Promise<ItemRank & { myPlays: number; myMs: number }> {
-  const key = ref.kind === "artist" ? "lower(t.artist_name)" : ref.kind === "track" ? CANON : ALBUM_KEY;
+  const key = ref.kind === "artist" ? "lower(c.name)" : ref.kind === "track" ? CANON : ALBUM_KEY;
   const mine = ref.kind === "artist" ? "lower(?)" : ref.kind === "track" ? "(SELECT coalesce(canon_key, track_key) FROM tracks WHERE track_key = ?)" : "lower(?) || '|' || lower(?)";
   const params: SqlValue[] = ref.kind === "artist" ? [ref.name] : ref.kind === "track" ? [ref.trackKey] : [ref.artistName, ref.name];
   const [r] = await db.select<{ n: number; plays: number | null; ms: number | null; morePlays: number; moreMs: number }>(
     `WITH g AS (
        SELECT ${key} AS k, SUM(x.n) AS plays, SUM(x.ms) AS ms
          FROM (SELECT p.track_key, COUNT(*) AS n, SUM(p.ms_played) AS ms FROM plays p WHERE ${f.sql} GROUP BY p.track_key) x
-         JOIN tracks t ON t.track_key = x.track_key
+         ${ref.kind === "artist" ? `JOIN ${ARTIST_CREDITS} c ON c.track_key = x.track_key` : "JOIN tracks t ON t.track_key = x.track_key"}
         ${ref.kind === "album" ? "WHERE t.album_name IS NOT NULL" : ""}
         GROUP BY k),
      me AS (SELECT plays, ms FROM g WHERE k = ${mine})
@@ -250,16 +251,15 @@ export async function playedNext(db: DbAdapter, trackKey: string, f: Where, minP
   };
 }
 
-/** An artist's albums in the period, most played first. */
+/** An artist's own albums in the period, most played first. Albums belong to one artist, so features are left out. */
 export function artistAlbums(db: DbAdapter, artistName: string, f: Where, limit: number): Promise<ItemAlbum[]> {
-  const w = itemWhere({ kind: "artist", name: artistName });
   return db.select<ItemAlbum>(
     `SELECT MIN(t.album_name) AS name, MIN(t.artist_name) AS artistName, MAX(al.image_small) AS imageSmall,
             COUNT(*) AS plays, SUM(p.ms_played) AS ms, COUNT(DISTINCT ${CANON}) AS tracks
        FROM plays p JOIN tracks t ON t.track_key = p.track_key LEFT JOIN albums al ON al.album_id = t.album_id
-      WHERE ${f.sql} AND ${w.sql} AND t.album_name IS NOT NULL
+      WHERE ${f.sql} AND t.artist_name = ? COLLATE NOCASE AND t.album_name IS NOT NULL
       GROUP BY ${ALBUM_KEY} ORDER BY plays DESC, ms DESC, name LIMIT ?`,
-    [...f.params, ...w.params, limit],
+    [...f.params, artistName, limit],
   );
 }
 

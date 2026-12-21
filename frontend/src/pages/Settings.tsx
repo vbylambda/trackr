@@ -141,7 +141,7 @@ export function SettingsPage() {
       note: countingChanged ? <><Icon name="info" size={15} /> These settings change every number in the app.</> : "These settings change every number in the app.",
       rows: [
         { label: "Minimum play length", desc: "Plays shorter than this don't count. Spotify's own threshold is 30 s.", keys: "threshold seconds", render: slider("minPlaySec", 0, 60, 5, " s") },
-        { label: "Include estimated plays", desc: "Plays from the live Spotify sync have no exact length, so minutes assume the full track until your next export import.", keys: "api", render: tog("includeEstimated") },
+        { label: "Include estimated plays", desc: "Spotify doesn't say how long live plays lasted. Trackr uses the track's length, or the time since your previous play if that is shorter, until your next export import.", keys: "api", render: tog("includeEstimated") },
         { label: "Include private sessions", keys: "incognito", render: tog("includeIncognito") },
       ],
     },

@@ -1,5 +1,6 @@
 import type { DbAdapter, SqlValue } from "../db/adapter.js";
 import { localDateMs, localDateString } from "../util/time.js";
+import { FEATURED_CREDITS } from "./credits.js";
 import type { DateRange, Granularity, RankBy } from "./engine.js";
 
 /**
@@ -38,6 +39,7 @@ export interface Notability {
 export const DEFAULT_NOTABILITY: Notability = { artist: 50, track: 25, album: 40 };
 
 const DAY = 86_400_000;
+const NONE: readonly number[] = [];
 
 export interface PlayLogData {
   /** Local end time (ms), ascending. */
@@ -45,7 +47,8 @@ export interface PlayLogData {
   ms: Int32Array;
   /** Dense track index per play. */
   track: Int32Array;
-  tracks: { key: string; name: string; artist: number; album: number; image: string | null }[];
+  /** `featured`: artists credited besides the main one (see credits.ts); absent when there are none. */
+  tracks: { key: string; name: string; artist: number; album: number; image: string | null; featured?: number[] }[];
   artists: { name: string; image: string | null }[];
   albums: { name: string; artist: number; image: string | null }[];
 }
@@ -96,6 +99,23 @@ export async function loadPlayLog(db: DbAdapter, filterSql: string, filterParams
     rowToIdx.set(r.id, data.tracks.length);
     keyToIdx.set(r.k, data.tracks.length);
     data.tracks.push({ key: r.k, name: r.n, artist: ai, album: bi, image: r.img });
+  }
+
+  const featured = await db.select<{ k: string; a: string }>(
+    `SELECT c.track_key AS k, c.name AS a FROM ${FEATURED_CREDITS} c JOIN tracks t ON t.track_key = c.track_key
+      WHERE t.canon_key IS NULL ORDER BY c.track_key, c.name`,
+  );
+  for (const r of featured) {
+    const track = data.tracks[keyToIdx.get(r.k) ?? -1];
+    if (!track) continue;
+    const ak = r.a.toLowerCase();
+    let ai = artistIdx.get(ak);
+    if (ai === undefined) {
+      ai = data.artists.length;
+      artistIdx.set(ak, ai);
+      data.artists.push({ name: r.a, image: artistImg.get(ak) ?? null });
+    }
+    if (ai !== track.artist && !track.featured?.includes(ai)) (track.featured ??= []).push(ai);
   }
 
   const [span] = await db.select<{ lo: number | null; hi: number | null; n: number }>(
@@ -192,6 +212,9 @@ export class Insights {
   private readonly month: Int32Array; // year*12 + (month-1)
   private readonly artistOf: Int32Array;
   private readonly albumOf: Int32Array;
+  /** Per track: its main artist, then the featured ones. */
+  private readonly creditsOf: readonly (readonly number[])[];
+  private readonly one: number[] = [0];
   private readonly memo = new Map<string, unknown>();
   private entityCache: Record<EntityKind, (Entity | undefined)[]> = { artist: [], track: [], album: [] };
 
@@ -213,6 +236,7 @@ export class Insights {
     }
     this.artistOf = Int32Array.from(log.tracks, (t) => t.artist);
     this.albumOf = Int32Array.from(log.tracks, (t) => t.album);
+    this.creditsOf = log.tracks.map((t) => [t.artist, ...(t.featured ?? [])]);
   }
 
   private cached<T>(name: string, args: unknown[], fn: () => T): T {
@@ -249,7 +273,28 @@ export class Insights {
     return kind === "track" ? this.log.tracks.length : kind === "artist" ? this.log.artists.length : this.log.albums.length;
   }
 
-  /** Entity index of play i, or -1 (a track without an album). */
+  /** Every artist play i counts for: the main artist, then featured ones. */
+  private artistsOf(i: number): readonly number[] {
+    return this.creditsOf[this.log.track[i]!]!;
+  }
+
+  /**
+   * Every entity play i counts for (none for a track without an album).
+   * Loop over it at once: for tracks and albums the array is reused.
+   */
+  private ents(kind: EntityKind, i: number): readonly number[] {
+    if (kind === "artist") return this.artistsOf(i);
+    const e = this.ent(kind, i);
+    if (e < 0) return NONE;
+    this.one[0] = e;
+    return this.one;
+  }
+
+  /**
+   * Entity index of play i, or -1 (a track without an album). For artists
+   * this is the main artist only: use it where plays are split into shares
+   * that must add up, and `ents` where each artist is counted on its own.
+   */
   private ent(kind: EntityKind, i: number): number {
     const t = this.log.track[i]!;
     return kind === "track" ? t : kind === "artist" ? this.artistOf[t]! : this.albumOf[t]!;
@@ -269,10 +314,10 @@ export class Insights {
       const ms = new Float64Array(this.count(kind));
       const [lo, hi] = this.bounds(range);
       for (let i = lo; i < hi; i++) {
-        const e = this.ent(kind, i);
-        if (e < 0) continue;
-        plays[e]!++;
-        ms[e]! += this.log.ms[i]!;
+        for (const e of this.ents(kind, i)) {
+          plays[e]!++;
+          ms[e]! += this.log.ms[i]!;
+        }
       }
       return { plays, ms };
     });
@@ -298,8 +343,7 @@ export class Insights {
       const { plays } = this.perEntity(kind, {});
       const first = new Float64Array(this.count(kind)).fill(NaN);
       for (let i = 0; i < this.n; i++) {
-        const e = this.ent(kind, i);
-        if (e >= 0 && Number.isNaN(first[e]!)) first[e] = this.log.ts[i]!;
+        for (const e of this.ents(kind, i)) if (Number.isNaN(first[e]!)) first[e] = this.log.ts[i]!;
       }
       const today = localDateMs(todayLocal);
       const ty = Number(todayLocal.slice(0, 4));
@@ -335,15 +379,16 @@ export class Insights {
       const bestFrom = new Float64Array(N);
       const [lo, hi] = this.bounds(range);
       for (let i = lo; i < hi; i++) {
-        const e = this.ent(kind, i);
-        if (e < 0 || plays[e]! < min) continue;
         const t = this.log.ts[i]!;
-        const l = last[e]!;
-        if (!Number.isNaN(l) && t - l > best[e]!) {
-          best[e] = t - l;
-          bestFrom[e] = l;
+        for (const e of this.ents(kind, i)) {
+          if (plays[e]! < min) continue;
+          const l = last[e]!;
+          if (!Number.isNaN(l) && t - l > best[e]!) {
+            best[e] = t - l;
+            bestFrom[e] = l;
+          }
+          last[e] = t;
         }
-        last[e] = t;
       }
       const rows: GapItem[] = [];
       for (let e = 0; e < N; e++) {
@@ -367,10 +412,9 @@ export class Insights {
       if (mode === "listened") {
         const lastWeek = new Int32Array(N).fill(-2147483648);
         for (let i = lo; i < hi; i++) {
-          const e = this.ent(kind, i);
-          if (e < 0) continue;
           const w = weekIndex(this.day[i]!, weekStart);
-          if (lastWeek[e] !== w) {
+          for (const e of this.ents(kind, i)) {
+            if (lastWeek[e] === w) continue;
             lastWeek[e] = w;
             weeks[e]!++;
           }
@@ -382,8 +426,7 @@ export class Insights {
           const w = weekIndex(this.day[i]!, weekStart);
           cnt.clear();
           for (; i < hi && weekIndex(this.day[i]!, weekStart) === w; i++) {
-            const e = this.ent(kind, i);
-            if (e >= 0) cnt.set(e, (cnt.get(e) ?? 0) + 1);
+            for (const e of this.ents(kind, i)) cnt.set(e, (cnt.get(e) ?? 0) + 1);
           }
           let be = -1;
           let bv = 0;
@@ -407,7 +450,7 @@ export class Insights {
         const t = this.log.track[i]!;
         if (!seen[t]) {
           seen[t] = 1;
-          out[this.artistOf[t]!]!++;
+          for (const a of this.creditsOf[t]!) out[a]!++;
         }
       }
       return out;
@@ -449,12 +492,12 @@ export class Insights {
       const sum = new Float64Array(N);
       const [lo, hi] = this.bounds(range);
       for (let i = lo; i < hi; i++) {
-        const e = this.ent(kind, i);
-        if (e < 0) continue;
         const t = this.log.ts[i]!;
-        if (Number.isNaN(first[e]!)) first[e] = t;
-        last[e] = t;
-        sum[e]! += t;
+        for (const e of this.ents(kind, i)) {
+          if (Number.isNaN(first[e]!)) first[e] = t;
+          last[e] = t;
+          sum[e]! += t;
+        }
       }
       return { first, last, sum };
     });
@@ -496,20 +539,27 @@ export class Insights {
   /** Most streams in a row of the same item (best run per item). */
   playStreaks(kind: EntityKind, range: DateRange = {}, limit = 100): Ranked<PlayStreakItem> {
     return this.cached("playStreaks", [kind, range, limit], () => {
+      const N = this.count(kind);
       const best = new Map<number, PlayStreakItem>();
       const [lo, hi] = this.bounds(range);
-      let i = lo;
-      while (i < hi) {
-        const e = this.ent(kind, i);
-        let j = i;
-        let ms = 0;
-        while (j < hi && this.ent(kind, j) === e) ms += this.log.ms[j++]!;
-        const len = j - i;
-        if (e >= 0 && len >= 2) {
+      // The run each item is on: where it began, its last play and its time.
+      const start = new Int32Array(N);
+      const last = new Int32Array(N).fill(-2);
+      const runMs = new Float64Array(N);
+      for (let i = lo; i < hi; i++) {
+        for (const e of this.ents(kind, i)) {
+          if (last[e] !== i - 1) {
+            start[e] = i;
+            runMs[e] = 0;
+          }
+          last[e] = i;
+          runMs[e]! += this.log.ms[i]!;
+          const from = start[e]!;
+          const len = i - from + 1;
           const cur = best.get(e);
-          if (!cur || len > cur.length) best.set(e, { entity: this.entity(kind, e), length: len, fromTs: this.log.ts[i]! - this.log.ms[i]!, toTs: this.log.ts[j - 1]!, ms });
+          if (len < 2 || (cur && len <= cur.length)) continue;
+          best.set(e, { entity: this.entity(kind, e), length: len, fromTs: this.log.ts[from]! - this.log.ms[from]!, toTs: this.log.ts[i]!, ms: runMs[e]! });
         }
-        i = j;
       }
       const rows = [...best.values()].sort((a, b) => b.length - a.length || b.ms - a.ms);
       return { total: rows.length, items: rows.slice(0, limit) };
@@ -573,8 +623,7 @@ export class Insights {
         for (; i < hi && this.bucketOf(g, i, weekStart) === b; i++) {
           plays++;
           ms += this.log.ms[i]!;
-          const a = this.artistOf[this.log.track[i]!]!;
-          cnt.set(a, (cnt.get(a) ?? 0) + 1);
+          for (const a of this.artistsOf(i)) cnt.set(a, (cnt.get(a) ?? 0) + 1);
         }
         let ba = -1;
         let bv = 0;
@@ -596,9 +645,10 @@ export class Insights {
         const d = this.day[i]!;
         cnt.clear();
         for (; i < hi && this.day[i] === d; i++) {
-          const a = this.artistOf[this.log.track[i]!]!;
-          const c = cnt.get(a);
-          if (c) { c[0]++; c[1] += this.log.ms[i]!; } else cnt.set(a, [1, this.log.ms[i]!]);
+          for (const a of this.artistsOf(i)) {
+            const c = cnt.get(a);
+            if (c) { c[0]++; c[1] += this.log.ms[i]!; } else cnt.set(a, [1, this.log.ms[i]!]);
+          }
         }
         for (const [a, [p, m]] of cnt) if (p >= 2) rows.push({ entity: this.entity("artist", a), day: localDateString(d * DAY), plays: p, ms: m });
       }
@@ -629,8 +679,7 @@ export class Insights {
           if (j > i && s - end > gap) break;
           end = Math.max(end, this.log.ts[j]!);
           ms += this.log.ms[j]!;
-          const a = this.artistOf[this.log.track[j]!]!;
-          cnt.set(a, (cnt.get(a) ?? 0) + 1);
+          for (const a of this.artistsOf(j)) cnt.set(a, (cnt.get(a) ?? 0) + 1);
         }
         let ba = -1;
         let bv = 0;
@@ -652,8 +701,7 @@ export class Insights {
     return this.cached("firstIdx", [kind], () => {
       const first = new Int32Array(this.count(kind)).fill(-1);
       for (let i = 0; i < this.n; i++) {
-        const e = this.ent(kind, i);
-        if (e >= 0 && first[e] === -1) first[e] = i;
+        for (const e of this.ents(kind, i)) if (first[e] === -1) first[e] = i;
       }
       return first;
     });
@@ -684,11 +732,14 @@ export class Insights {
       cnt.clear();
       let plays = 0;
       for (; i < hi && this.month[i] === m; i++) {
-        const e = this.ent(kind, i);
-        if (e < 0 || !include(e, i)) continue;
-        plays++;
-        const c = cnt.get(e);
-        if (c) { c[0]++; c[1] += this.log.ms[i]!; } else cnt.set(e, [1, this.log.ms[i]!]);
+        let counted = false;
+        for (const e of this.ents(kind, i)) {
+          if (!include(e, i)) continue;
+          counted = true;
+          const c = cnt.get(e);
+          if (c) { c[0]++; c[1] += this.log.ms[i]!; } else cnt.set(e, [1, this.log.ms[i]!]);
+        }
+        if (counted) plays++;
       }
       if (!cnt.size) continue;
       const ex = [...cnt].sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1]).slice(0, 3);
@@ -705,10 +756,11 @@ export class Insights {
       const plays = new Int32Array(first.length);
       const ms = new Float64Array(first.length);
       for (let i = 0; i < this.n; i++) {
-        const e = this.ent(kind, i);
-        if (e < 0 || this.month[first[e]!] !== this.month[i]) continue;
-        plays[e]!++;
-        ms[e]! += this.log.ms[i]!;
+        for (const e of this.ents(kind, i)) {
+          if (this.month[first[e]!] !== this.month[i]) continue;
+          plays[e]!++;
+          ms[e]! += this.log.ms[i]!;
+        }
       }
       const [lo, hi] = this.bounds(range);
       const rows: DebutItem[] = [];
@@ -743,8 +795,7 @@ export class Insights {
           row.plays++;
           row.ms += this.log.ms[i]!;
           if (seenT[t] !== tag) { seenT[t] = tag; row.tracks++; }
-          const a = this.artistOf[t]!;
-          if (seenA[a] !== tag) { seenA[a] = tag; row.artists++; }
+          for (const a of this.creditsOf[t]!) if (seenA[a] !== tag) { seenA[a] = tag; row.artists++; }
           const al = this.albumOf[t]!;
           if (al >= 0 && seenB[al] !== tag) { seenB[al] = tag; row.albums++; }
         }
@@ -781,9 +832,10 @@ export class Insights {
         let tp = 0;
         let tm = 0;
         for (; i < hi && this.month[i] === m; i++) {
-          const a = this.artistOf[this.log.track[i]!]!;
-          const c = cnt.get(a);
-          if (c) { c[0]++; c[1] += this.log.ms[i]!; } else cnt.set(a, [1, this.log.ms[i]!]);
+          for (const a of this.artistsOf(i)) {
+            const c = cnt.get(a);
+            if (c) { c[0]++; c[1] += this.log.ms[i]!; } else cnt.set(a, [1, this.log.ms[i]!]);
+          }
           tp++;
           tm += this.log.ms[i]!;
         }
@@ -815,12 +867,13 @@ export class Insights {
       const counts = new Map<number, Map<number, number>>();
       const total = new Map<number, number>();
       for (let i = lo; i < hi; i++) {
-        const a = this.artistOf[this.log.track[i]!]!;
         const mo = this.month[i]! - m0;
-        let mm = counts.get(a);
-        if (!mm) counts.set(a, (mm = new Map()));
-        mm.set(mo, (mm.get(mo) ?? 0) + 1);
-        total.set(a, (total.get(a) ?? 0) + 1);
+        for (const a of this.artistsOf(i)) {
+          let mm = counts.get(a);
+          if (!mm) counts.set(a, (mm = new Map()));
+          mm.set(mo, (mm.get(mo) ?? 0) + 1);
+          total.set(a, (total.get(a) ?? 0) + 1);
+        }
       }
       const best: MonthZItem[] = Array.from({ length: M }, (_, k) => ({ month: monthKey(m0 + k), entity: null, z: 0, plays: 0, mean: 0, sd: 0 }));
       for (const [a, mm] of counts) {
@@ -841,7 +894,7 @@ export class Insights {
   }
 
   /**
-   * Listening variety per bucket as the "effective number" of artists (or
+   * Listening variety per bucket (by main artist, so shares add up to 1) as the "effective number" of artists (or
    * tracks): exp(Shannon entropy) of the share of streams. 10 means as varied
    * as listening to 10 items equally; it ignores how many one-off items you
    * touched, unlike a plain distinct count.
@@ -876,7 +929,7 @@ export class Insights {
     });
   }
 
-  /** Streams and minutes per bucket, split by the year each artist (or track) was first heard. */
+  /** Streams and minutes per bucket, split by the year each play's main artist (or track) was first heard. */
   byDiscoveryYear(range: DateRange = {}, g: Granularity = "month", kind: "artist" | "track" = "artist", weekStart: 0 | 1 = 1): DiscoverySeries {
     return this.cached("discYear", [range, g, kind, weekStart], () => {
       const first = this.firstPlayIndex(kind);
@@ -938,11 +991,13 @@ export class Insights {
           push(b);
           prev = b;
         }
-        const idx = want.get(this.ent(kind, i));
-        if (idx === undefined) continue;
-        const s = series[idx]!;
-        s.plays[s.plays.length - 1]!++;
-        s.ms[s.ms.length - 1]! += this.log.ms[i]!;
+        for (const e of this.ents(kind, i)) {
+          const idx = want.get(e);
+          if (idx === undefined) continue;
+          const s = series[idx]!;
+          s.plays[s.plays.length - 1]!++;
+          s.ms[s.ms.length - 1]! += this.log.ms[i]!;
+        }
       }
       const entities = new Map([...want].map(([e, idx]) => [idx, this.entity(kind, e)]));
       return {
@@ -990,10 +1045,10 @@ export class Insights {
           for (let k = nextBucket(g, prev); k < b; k = nextBucket(g, k)) emit(k);
         }
         prev = b;
-        const e = this.ent(kind, i);
-        if (e < 0) continue;
-        total[e]! += by === "minutes" ? this.log.ms[i]! : 1;
-        touched.add(e);
+        for (const e of this.ents(kind, i)) {
+          total[e]! += by === "minutes" ? this.log.ms[i]! : 1;
+          touched.add(e);
+        }
       }
       if (prev !== null) emit(prev);
       return { entities, frames };
@@ -1008,7 +1063,7 @@ export class Insights {
     });
   }
 
-  /** Every stream in the range as (time, duration, artist), for the big scatter plot. */
+  /** Every stream in the range as (time, duration, main artist), for the big scatter plot. */
   points(range: DateRange = {}): ScatterPoints {
     return this.cached("points", [range], () => {
       const [lo, hi] = this.bounds(range);

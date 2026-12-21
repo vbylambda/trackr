@@ -110,3 +110,23 @@ test("artist albums", async () => {
   const { stats } = await seeded();
   assert.deepEqual((await stats.artistAlbums("Artist One")).map((a) => [a.name, a.plays, a.tracks]), [["Album X", 7, 2]]);
 });
+
+test("featured plays count in an artist's facts, rank and years, matching the page and the Top list", async () => {
+  const { db, stats } = await seeded();
+  const [a] = await stats.topTracks({}, "plays", 1); // Song A by Artist One, 5 streams
+  await db.execute("INSERT INTO artists (artist_id, name) VALUES ('one', 'Artist One'), ('two', 'Artist Two')");
+  await db.execute("INSERT INTO track_artists (track_key, artist_id, position) VALUES (?, 'one', 0), (?, 'two', 1)", [a!.trackKey, a!.trackKey]);
+  stats.clearCache();
+  const top = await stats.topArtists();
+  assert.deepEqual(top.map((x) => x.plays), [7, 7]);
+  for (const x of top) {
+    const ref = { kind: "artist", name: x.name } as const;
+    const d = await stats.artistDetail(x.name);
+    const f = await stats.itemFacts(ref, {}, NOW);
+    assert.deepEqual([f.plays, f.ms], [d.plays, d.ms]);
+    assert.equal(f.rank[ "minutes" ], 1 + top.filter((y) => y.ms > x.ms).length);
+    assert.equal((await stats.itemYears(ref, NOW)).reduce((n, y) => n + y.plays, 0), d.plays);
+  }
+  // Albums stay with their own artist.
+  assert.deepEqual((await stats.artistAlbums("Artist Two")).map((x) => x.name), ["Album Y"]);
+});
