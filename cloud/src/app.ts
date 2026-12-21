@@ -578,10 +578,10 @@ async function startAuth(c: Ctx, req: Request): Promise<Response> {
 async function renewFromLink(c: Ctx, req: Request): Promise<Response> {
   const token = new URL(req.url).searchParams.get("t") ?? "";
   if (!(await verifyLink(c.env.TOKEN_KEY, "renew", token, c.now()))) {
-    return html("Link expired", "This renew link is invalid or older than 14 days. Open Trackr → Settings → Sync server and click “Renew Spotify sign-in”.", 400);
+    return html("Link expired", "This renew link is invalid or older than 14 days. Open Trackr → Settings → Sync and devices and click “Renew Spotify sign-in”.", 400);
   }
   const user = (await authRow(c.db))?.spotify_user_id;
-  if (!user) return html("Use the app instead", "The server doesn't know which Spotify account it belongs to yet, so it can't check this link. Open Trackr → Settings → Sync server and click “Renew Spotify sign-in”.", 409);
+  if (!user) return html("Use the app instead", "The server doesn't know which Spotify account it belongs to yet, so it can't check this link. Open Trackr → Settings → Sync and devices and click “Renew Spotify sign-in”.", 409);
   return Response.redirect(await beginAuth(c, req, user), 302);
 }
 
@@ -624,7 +624,7 @@ async function authCallback(c: Ctx, req: Request): Promise<Response> {
   if (pending.require_user && userId !== pending.require_user) {
     return html(
       "Wrong Spotify account",
-      "This renew link only works for the Spotify account the server already uses. Nothing was changed. Log out of Spotify in this browser and try again with that account, or use Trackr → Settings → Sync server.",
+      "This renew link only works for the Spotify account the server already uses. Nothing was changed. Log out of Spotify in this browser and try again with that account, or use Trackr → Settings → Sync and devices.",
       403,
     );
   }

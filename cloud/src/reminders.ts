@@ -72,7 +72,7 @@ function textOf(paras: string[], link: string | null, linkLabel: string): string
 const howTo = (link: string | null) =>
   link
     ? "Click the button and log in to Spotify as usual. It takes about 10 seconds and gives you another 6 months. The link only works for the Spotify account the server already uses, and expires in 14 days."
-    : "Open Trackr, go to Settings → Sync server and click “Renew Spotify sign-in”. It takes about 10 seconds and gives you another 6 months.";
+    : "Open Trackr, go to Settings → Sync and devices and click “Renew Spotify sign-in”. It takes about 10 seconds and gives you another 6 months.";
 
 export function expiryMail(reauthBy: number, now: number, link: string | null): Mail {
   const daysLeft = Math.max(0, Math.ceil((reauthBy - now) / 86_400_000));
