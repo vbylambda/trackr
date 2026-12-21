@@ -131,6 +131,13 @@ jobs:
       - name: Install and start it
         shell: pwsh
         run: ./scripts/smoke-windows.ps1 (Get-Item release-check/*-setup.exe).FullName
+      - name: Keep the screenshot if it didn't start
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-failure
+          path: smoke-failure
+          if-no-files-found: ignore
       - name: Publish
         run: node scripts/desktop-release.mjs publish
         env:
