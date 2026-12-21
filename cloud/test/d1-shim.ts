@@ -1,14 +1,16 @@
 // node:sqlite stand-in for the D1 binding, close enough to run app.ts in tests.
 // Like D1, batch() is one transaction and statements see the same database.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { D1Database, D1PreparedStatement, D1Result } from "../src/d1.js";
+
+const ALL_MIGRATIONS = readdirSync(new URL("../migrations/", import.meta.url)).filter((f) => f.endsWith(".sql")).sort();
 
 export class ShimD1 implements D1Database {
   readonly raw: DatabaseSync;
   /** Counts top-level queries (a batch is one), like D1's per-invocation limit. */
   queries = 0;
-  constructor(migrations = ["0001_init.sql", "0002_reminders.sql", "0003_edits.sql", "0004_devices.sql", "0005_settings.sql", "0006_meta.sql"]) {
+  constructor(migrations = ALL_MIGRATIONS) {
     this.raw = new DatabaseSync(":memory:");
     for (const m of migrations) this.raw.exec(readFileSync(new URL(`../migrations/${m}`, import.meta.url), "utf8"));
   }

@@ -16,8 +16,13 @@ export interface AccessTokenSource {
  * Development Mode status (Spotify changelogs Feb/Mar/Jul 2026):
  * - Still available: GET /me/player/recently-played, /me/top/{type},
  *   /me/player/currently-playing, /tracks/{id}, /artists/{id}, /albums/{id}.
- * - Removed: the batch lookups GET /tracks?ids=, /artists?ids=, /albums?ids=,
- *   so enrichment is one request per item.
+ * - The batch lookups GET /tracks?ids=, /artists?ids=, /albums?ids= were
+ *   removed in February and restored in December 2026, but they are not used:
+ *   they count one unit of quota per id, and quota is what stops enrichment,
+ *   so 50 ids in one request spend it 50 times faster and save nothing.
+ *   https://developer.spotify.com/documentation/web-api/concepts/rate-limits
+ *   GET /albums/{id} is one item and lists the album's tracks, so enrichment
+ *   uses that instead.
  * - Removed fields: track.popularity/available_markets/linked_from,
  *   album.popularity/label/album_group/available_markets,
  *   artist.popularity/followers. external_ids (ISRC) was restored in March.
@@ -55,6 +60,12 @@ export interface Artist {
   name: string;
   genres?: string[];
   images?: SpotifyImage[];
+}
+/** A track as listed inside an album: no album and no ISRC. */
+export type AlbumTrack = Omit<Track, "album" | "external_ids">;
+export interface Album extends SimplifiedAlbum {
+  /** First page only (up to 50 tracks). */
+  tracks?: { items: AlbumTrack[] };
 }
 export interface PlayHistory {
   track: Track;
@@ -163,6 +174,15 @@ export class SpotifyClient {
 
   artist(id: string): Promise<Artist | null> {
     return this.get<Artist>(`/artists/${encodeURIComponent(id)}`);
+  }
+
+  album(id: string): Promise<Album | null> {
+    return this.get<Album>(`/albums/${encodeURIComponent(id)}`);
+  }
+
+  /** Name and owner only. Private playlists need the playlist-read-private permission. */
+  playlist(id: string): Promise<{ name: string; owner?: { display_name?: string | null } } | null> {
+    return this.get(`/playlists/${encodeURIComponent(id)}`, { fields: "name,owner(display_name)" });
   }
 
   currentlyPlaying(): Promise<{ is_playing: boolean; progress_ms: number | null; item: Track | null } | null> {

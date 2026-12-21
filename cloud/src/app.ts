@@ -44,6 +44,8 @@ export interface Env {
    * (scripts, curl) are unaffected either way.
    */
   ALLOWED_ORIGINS?: string;
+  /** Which commit is running; set by scripts/release.ts so it can tell the new version is live. */
+  COMMIT?: string;
 }
 
 /** Test seams. Production uses the globals. */
@@ -456,7 +458,7 @@ async function pushEdits(c: Ctx, req: Request): Promise<Response> {
     if (stmts.length) await c.db.batch(stmts);
   } catch (e) {
     if (/no such table/i.test(String((e as Error).message ?? e))) {
-      return err(404, "not_migrated", "The server's database needs migration 0003 (npm run db:migrate).");
+      return err(404, "not_migrated", "The server's database needs migration 0003 (npm run release).");
     }
     throw e;
   }
@@ -482,7 +484,7 @@ async function pushMeta(c: Ctx, req: Request): Promise<Response> {
   try {
     await c.db.prepare("INSERT INTO meta_batches(body, items, created_at) VALUES (?, ?, ?)").bind(text, items.length, c.now()).run();
   } catch (e) {
-    if (/no such table/i.test(String((e as Error).message ?? e))) return err(404, "not_migrated", "The server's database needs migration 0006 (npm run db:migrate).");
+    if (/no such table/i.test(String((e as Error).message ?? e))) return err(404, "not_migrated", "The server's database needs migration 0006 (npm run release).");
     throw e;
   }
   return json({ stored: items.length });
@@ -495,7 +497,7 @@ async function metaChanges(c: Ctx, req: Request): Promise<Response> {
   try {
     rows = (await c.db.prepare("SELECT seq, body FROM meta_batches WHERE seq > ? ORDER BY seq LIMIT ?").bind(after, META_PAGE_BATCHES).all<{ seq: number; body: string }>()).results;
   } catch (e) {
-    if (/no such table/i.test(String((e as Error).message ?? e))) return err(404, "not_migrated", "The server's database needs migration 0006 (npm run db:migrate).");
+    if (/no such table/i.test(String((e as Error).message ?? e))) return err(404, "not_migrated", "The server's database needs migration 0006 (npm run release).");
     throw e;
   }
   const batches = rows.map((r) => `{"seq":${r.seq},"body":${JSON.stringify(r.body)}}`).join(",");
@@ -511,7 +513,7 @@ async function getSettings(c: Ctx): Promise<Response> {
     const r = await c.db.prepare("SELECT key, value, updated_at FROM settings").all<{ key: string; value: string; updated_at: number }>();
     return json({ items: r.results });
   } catch (e) {
-    if (/no such table/i.test(String((e as Error).message ?? e))) return err(404, "not_migrated", "The server's database needs migration 0005 (npm run db:migrate).");
+    if (/no such table/i.test(String((e as Error).message ?? e))) return err(404, "not_migrated", "The server's database needs migration 0005 (npm run release).");
     throw e;
   }
 }
@@ -542,7 +544,7 @@ async function putSettings(c: Ctx, req: Request): Promise<Response> {
   try {
     if (stmts.length) await c.db.batch(stmts);
   } catch (e) {
-    if (/no such table/i.test(String((e as Error).message ?? e))) return err(404, "not_migrated", "The server's database needs migration 0005 (npm run db:migrate).");
+    if (/no such table/i.test(String((e as Error).message ?? e))) return err(404, "not_migrated", "The server's database needs migration 0005 (npm run release).");
     throw e;
   }
   return getSettings(c);
@@ -576,10 +578,10 @@ async function startAuth(c: Ctx, req: Request): Promise<Response> {
 async function renewFromLink(c: Ctx, req: Request): Promise<Response> {
   const token = new URL(req.url).searchParams.get("t") ?? "";
   if (!(await verifyLink(c.env.TOKEN_KEY, "renew", token, c.now()))) {
-    return html("Link expired", "This renew link is invalid or older than 14 days. Open Trackr → Settings → Sync server and click “Renew Spotify sign-in”.", 400);
+    return html("Link expired", "This renew link is invalid or older than 14 days. Open Trackr → Settings → Sync and devices and click “Renew Spotify sign-in”.", 400);
   }
   const user = (await authRow(c.db))?.spotify_user_id;
-  if (!user) return html("Use the app instead", "The server doesn't know which Spotify account it belongs to yet, so it can't check this link. Open Trackr → Settings → Sync server and click “Renew Spotify sign-in”.", 409);
+  if (!user) return html("Use the app instead", "The server doesn't know which Spotify account it belongs to yet, so it can't check this link. Open Trackr → Settings → Sync and devices and click “Renew Spotify sign-in”.", 409);
   return Response.redirect(await beginAuth(c, req, user), 302);
 }
 
@@ -622,7 +624,7 @@ async function authCallback(c: Ctx, req: Request): Promise<Response> {
   if (pending.require_user && userId !== pending.require_user) {
     return html(
       "Wrong Spotify account",
-      "This renew link only works for the Spotify account the server already uses. Nothing was changed. Log out of Spotify in this browser and try again with that account, or use Trackr → Settings → Sync server.",
+      "This renew link only works for the Spotify account the server already uses. Nothing was changed. Log out of Spotify in this browser and try again with that account, or use Trackr → Settings → Sync and devices.",
       403,
     );
   }
@@ -757,7 +759,7 @@ async function devicesMigrated(c: Ctx): Promise<boolean> {
 }
 
 async function createPairingCode(c: Ctx, by: Caller): Promise<Response> {
-  if (!(await devicesMigrated(c))) return err(404, "not_migrated", "The server's database needs migration 0004 (npm run db:migrate).");
+  if (!(await devicesMigrated(c))) return err(404, "not_migrated", "The server's database needs migration 0004 (npm run release).");
   const code = randomToken(18);
   await c.db.batch([
     c.db.prepare("DELETE FROM pairing_codes WHERE expires_at < ?").bind(c.now()),
@@ -767,7 +769,7 @@ async function createPairingCode(c: Ctx, by: Caller): Promise<Response> {
 }
 
 async function claimPairingCode(c: Ctx, req: Request): Promise<Response> {
-  if (!(await devicesMigrated(c))) return err(404, "not_migrated", "The server's database needs migration 0004 (npm run db:migrate).");
+  if (!(await devicesMigrated(c))) return err(404, "not_migrated", "The server's database needs migration 0004 (npm run release).");
   const body = (await req.json().catch(() => null)) as { code?: unknown; name?: unknown } | null;
   const code = typeof body?.code === "string" ? body.code.trim() : "";
   const name = typeof body?.name === "string" && body.name.trim() ? body.name.trim().slice(0, 60) : "Device";
@@ -801,7 +803,7 @@ async function route(req: Request, env: Env, deps: Deps): Promise<Response> {
   const path = u.pathname.replace(/\/+$/, "") || "/";
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   try {
-    if (path === "/" || path === "/health") return json({ ok: true, service: "trackr-sync", api_version: API_VERSION });
+    if (path === "/" || path === "/health") return json({ ok: true, service: "trackr-sync", api_version: API_VERSION, commit: env.COMMIT });
     if (path === "/auth/callback" && req.method === "GET") return await authCallback(c, req);
     if (path === "/auth/renew" && req.method === "GET") {
       if (!env.TOKEN_KEY) return err(500, "not_configured", "TOKEN_KEY is not set.");
@@ -849,6 +851,9 @@ async function route(req: Request, env: Env, deps: Deps): Promise<Response> {
     const complete = path.match(/^\/v1\/exports\/([^/]+)\/complete$/);
     if (complete && m === "POST") return await completeExport(c, complete[1]!);
     const one = path.match(/^\/v1\/exports\/([^/]+)$/);
+    // Uploaded history is the hardest data to replace, and no app deletes it: a lost or
+    // stolen device must not be able to.
+    if (one && m === "DELETE" && me.kind !== "master") return err(403, "forbidden", "Only the main API token can delete uploaded history.");
     if (one && m === "DELETE") return await deleteExport(c, one[1]!);
     return err(404, "not_found", "Not found.");
   } catch (e) {

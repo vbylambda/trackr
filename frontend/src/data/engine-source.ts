@@ -12,6 +12,7 @@ import type {
   DateRange,
   EnrichmentStatus,
   Granularity,
+  ItemRef,
   RankBy,
   SearchResult,
   StatsApi,
@@ -56,6 +57,14 @@ export class EngineStats implements StatsApi {
   skipRate(r: DateRange) { return this.engine.skipRate(r); }
   platformBreakdown(r: DateRange) { return this.engine.platformBreakdown(r); }
   shuffleShare(r: DateRange) { return this.engine.shuffleShare(r); }
+  countryBreakdown(r: DateRange) { return this.engine.countryBreakdown(r); }
+  mostSkipped(r: DateRange, minPlays: number, limit: number) { return this.engine.mostSkipped(r, minPlays, limit); }
+  topPlaylists(r: DateRange, by: RankBy) { return this.engine.topPlaylists(r, by); }
+  playlistDetail(id: string, r: DateRange) { return this.engine.playlistDetail(id, r); }
+  playlistHistory(id: string, g: Granularity, r: DateRange, weekStart: WeekStart) { return this.engine.playlistHistory(id, g, r, { weekStart }); }
+  contextBreakdown(r: DateRange) { return this.engine.contextBreakdown(r); }
+  contextsSince() { return this.engine.contextsSince(); }
+  podcasts(r: DateRange) { return this.engine.podcasts(r); }
   recentPlays(limit: number) { return this.engine.recentPlays(limit); }
   years() { return this.engine.years(); }
   artistHistory(name: string, g: Granularity, r: DateRange, weekStart: WeekStart) { return this.engine.artistHistory(name, g, r, { weekStart }); }
@@ -64,6 +73,11 @@ export class EngineStats implements StatsApi {
   async artistDetail(name: string, r: DateRange) { return (await this.engine.artistDetail(name, r)) as ArtistDetail; }
   async trackDetail(key: string, r: DateRange) { return (await this.engine.trackDetail(key, r)) as unknown as TrackDetail; }
   async albumDetail(artist: string, album: string, r: DateRange) { return (await this.engine.albumDetail(artist, album, r)) as AlbumDetail; }
+
+  itemFacts(ref: ItemRef, r: DateRange) { return this.engine.itemFacts(ref, r); }
+  itemYears(ref: ItemRef) { return this.engine.itemYears(ref); }
+  playedNext(key: string, r: DateRange, limit: number) { return this.engine.playedNext(key, r, limit); }
+  artistAlbums(name: string, r: DateRange, limit: number) { return this.engine.artistAlbums(name, r, limit); }
 
   insights() { return this.engine.insights(); }
   listPlays(opts: ListPlaysOptions) { return this.engine.listPlays(opts); }
@@ -75,7 +89,7 @@ export class EngineStats implements StatsApi {
 
   async enrichmentStatus(): Promise<EnrichmentStatus> {
     const s = await this.engine.enrichmentStatus();
-    return { tracksTotal: s.tracks.total - s.tracks.notOnSpotify, tracksDone: s.tracks.enriched, artistsTotal: s.artists.total, artistsDone: s.artists.enriched, pausedUntil: s.pausedUntil, lastError: s.lastError };
+    return { tracksTotal: s.tracks.total - s.tracks.notOnSpotify, tracksDone: s.tracks.withArtwork, artistsTotal: s.artists.total, artistsDone: s.artists.enriched, pausedUntil: s.pausedUntil, lastError: s.lastError };
   }
 
   async search(q: string): Promise<SearchResult> {

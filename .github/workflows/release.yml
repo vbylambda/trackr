@@ -1,28 +1,80 @@
-name: Desktop release
-# Builds the Windows app, signs the update with TAURI_SIGNING_PRIVATE_KEY
-# (a repository secret; the key itself lives only on Alex's PC and in that
-# secret) and publishes a GitHub Release with latest.json. Installed copies
-# check https://github.com/vbylambda/trackr/releases/latest/download/latest.json
-# and offer the update in the app. Runs when app code on main changes.
+name: Release
+# Publishes main: the web app (https://vbylambda.github.io/trackr/) and the
+# signed Windows update. Neither is touched unless every test passes on that
+# exact commit. The sync server is deployed separately (cloud: npm run release).
+#
+# The Windows update is uploaded as a draft, which installed apps can't see,
+# then checked, installed and started here. Only then is it made public, so
+# https://github.com/vbylambda/trackr/releases/latest/download/latest.json
+# (what installed apps read) never points at a half-uploaded or broken build.
+# See docs/releasing.md.
 on:
   push:
     branches: [main]
-    paths: ["desktop/**", "frontend/src/**", "frontend/index.html", "core/src/**", "package-lock.json"]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: desktop-release
+  group: release
   cancel-in-progress: false
 jobs:
-  release:
+  tests:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  web-build:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build -w frontend
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+  web:
+    needs: web-build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  version:
+    needs: tests
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      changed: ${{ steps.v.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # all tags
+      - id: v
+        run: node scripts/next-version.mjs >> "$GITHUB_OUTPUT"
+
+  desktop:
+    needs: version
+    if: needs.version.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
+    permissions:
+      contents: write
     env:
-      VERSION: 0.2.${{ github.run_number }}
+      VERSION: ${{ needs.version.outputs.version }}
       # Not secret: the Spotify app's public client ID (also in cloud/wrangler.toml).
       VITE_SPOTIFY_CLIENT_ID: f664116bffb64de6be166307eef10894
-    # The update-signing key is given only to the two steps that need it, not
-    # to every step (third-party actions, npm), so less code ever sees it.
+    # The update-signing key (a repository secret; otherwise only on Alex's PC)
+    # is given only to the two steps that need it, not to every step
+    # (third-party actions, npm), so less code ever sees it.
     steps:
       - uses: actions/checkout@v4
       - name: Signing key present
@@ -45,11 +97,17 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: desktop/src-tauri
+          shared-key: desktop
       - run: npm ci --ignore-scripts
       - name: Release config (version, signed updater files)
         shell: bash
         run: echo "{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":true}}" > desktop/src-tauri/tauri.release.conf.json
+      - name: Clear a draft left by a failed run
+        run: node scripts/desktop-release.mjs clear-draft
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+        id: build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -61,6 +119,20 @@ jobs:
           tagName: desktop-v${{ env.VERSION }}
           releaseName: Trackr ${{ env.VERSION }}
           releaseBody: Built from ${{ github.sha }}. Trackr offers this update in the app.
-          releaseDraft: false
+          releaseCommitish: ${{ github.sha }}
+          releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
+      - name: Check the uploaded files the way an installed app would
+        run: node scripts/desktop-release.mjs verify
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.build.outputs.releaseId }}
+      - name: Install and start it
+        shell: pwsh
+        run: ./scripts/smoke-windows.ps1 (Get-Item release-check/*-setup.exe).FullName
+      - name: Publish
+        run: node scripts/desktop-release.mjs publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.build.outputs.releaseId }}

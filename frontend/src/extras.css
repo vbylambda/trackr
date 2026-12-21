@@ -1,0 +1,16 @@
+/* Milestones, playlists and podcasts. Shared pieces live in styles.css. */
+.ms-next { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
+.ms-tile { display: grid; gap: 10px; align-content: start; }
+.ms-goal { color: var(--muted); font-size: 0.86rem; }
+.ms-goal b { color: var(--text); font-size: 1.5rem; font-weight: 450; margin-right: 2px; }
+.ms-bar { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+.ms-bar i { display: block; height: 100%; border-radius: 4px; background: var(--accent); transition: width 450ms var(--ease); }
+.ms-foot { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 0.78rem; }
+@media (max-width: 1099px) { .ms-next { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .ms-next { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
+/* Tab rows never widen the page: tighter on phones, and scrollable if they still don't fit. */
+.subnav .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.subnav .tabs::-webkit-scrollbar { display: none; }
+.subnav .tabs button { flex: none; }
+.subnav .tabs button.on::after { bottom: 0; }
+@media (max-width: 699px) { .subnav { min-width: 0; } .subnav .tabs { gap: 15px; } }

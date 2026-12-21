@@ -15,6 +15,7 @@ import { listSyncGaps } from "@core/spotify/sync";
 import { CloudClient, CloudError, CloudTokenSource } from "@core/cloud/client";
 import { SpotifyClient } from "@core/spotify/client";
 import { EnrichmentQueue, EnrichmentRunner } from "@core/spotify/enrichment";
+import { refreshPlaylistNames } from "@core/spotify/playlists";
 import { pullFromCloud, cloudSyncState, type CloudPullResult } from "@core/cloud/sync";
 import { loadCredentials, saveCredentials, clearCredentials, type Credentials } from "./credentials";
 import { EngineStats, makeEditsApi } from "../data/engine-source";
@@ -40,20 +41,22 @@ let cloud: CloudClient | null = null;
 let creds: Credentials | null = null;
 let pulling: Promise<CloudPullResult> | null = null;
 let enrichment: EnrichmentRunner | null = null;
+let spotify: SpotifyClient | null = null;
 
 /**
  * Artist photos and artwork for tracks that arrived without it (exports),
- * one Spotify call per item with a token from the sync server. Kicked after
+ * looked up at Spotify with a token from the sync server. Kicked after
  * each pull. (Planned to move to the server so devices don't each do it.)
  */
 function setCloud(c: CloudClient | null) {
   cloud = c;
   enrichment?.stop();
   enrichment = null;
+  spotify = null;
   if (!c || !db) return;
-  const spotify = new SpotifyClient(new CloudTokenSource(c));
+  const client = (spotify = new SpotifyClient(new CloudTokenSource(c)));
   const d = db;
-  enrichment = new EnrichmentRunner(() => new EnrichmentQueue(d, spotify), {
+  enrichment = new EnrichmentRunner(() => new EnrichmentQueue(d, client), {
     onBatch: () => void announceIfChanged(),
     onError: (e) => console.warn(e),
   });
@@ -261,6 +264,7 @@ const api = {
     });
     const r = await pulling;
     await announceIfChanged();
+    if (spotify) void refreshPlaylistNames(need(db), spotify).then((n) => { if (n) void announceIfChanged(); }).catch((e) => console.warn("Playlist names:", e));
     void enrichment?.kick();
     return r;
   },

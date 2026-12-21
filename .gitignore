@@ -17,3 +17,4 @@ target/
 *key*.txt
 *.db.bak
 desktop/src-tauri/tauri.release.conf.json
+release-check/
