@@ -130,7 +130,7 @@ export function ArtistPage() {
           {a ? <>
             <Stat label="Streams" value={fmt.num(a.plays)} sub={<RankShare facts={facts.data} by="plays" />} />
             <Stat label="Minutes" value={fmt.num(a.ms / 60_000)} sub={<RankShare facts={facts.data} by="minutes" />} />
-            {!!a.featuredMs && <Stat label="Featured minutes" value={fmt.num(a.featuredMs / 60_000)} title="Tracks by other artists that feature this one. Included in Streams and Minutes." sub={<span className="muted">{fmt.num(a.featuredPlays)} {a.featuredPlays === 1 ? "stream" : "streams"}, in the totals</span>} />}
+            {!!a.featuredMs && <Stat label="Featured minutes" value={fmt.num(a.featuredMs / 60_000)} title="Tracks by other artists that feature this one. Included in Streams and Minutes." sub={<span className="muted">{fmt.num(a.featuredPlays)} {a.featuredPlays === 1 ? "stream" : "streams"}, included</span>} />}
             <Stat label="Tracks played" value={fmt.num(a.tracks)} />
             <Dates first={a.firstTs} last={a.lastTs} />
           </> : <Skeleton h={70} />}
