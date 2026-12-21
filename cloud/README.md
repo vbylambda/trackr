@@ -16,7 +16,7 @@ recently-played (last 50)  (master copy)  ── new plays, gaps, ────> 
 - **Devices pull by cursor.** `GET /v1/changes` returns everything newer than the device's cursors: plays (paged), gaps the server detected, and export files other devices uploaded. Devices apply them with the same code as before (`ingestPlayHistory`, `importExport`), so dedup and local-time handling are unchanged, and pulling twice changes nothing. Stats are still computed on each device, so they work offline.
 - **Exports reach every device.** When you import an Extended Streaming History export on one device, the app uploads the raw `Streaming_History_Audio_*.json` files (gzip, split into ≤1 MB parts, identified by SHA-256). Every other device downloads, verifies and imports them on its next pull. The Worker never parses them, which keeps it inside the free plan's 10 ms CPU limit and its 100,000-rows-written-per-day D1 limit.
 - **Export data still wins over API data.** The existing rule is untouched: an export play replaces any API play within 15 seconds of its start or end. It runs on each device.
-- **Gaps.** If a poll's full page of 50 starts after the newest stored play, plays were lost; the server records a gap and devices show it in Settings → Data as "re-import your export to fill".
+- **Gaps.** If a poll's full page of 50 starts after the newest stored play, plays were lost; the server records a gap and devices show it in Settings → Library as "re-import your export to fill".
 
 ## Deploy it (about 15 minutes, free)
 
@@ -30,9 +30,9 @@ You need a free Cloudflare account and the Spotify app you already created for t
 6. **Deploy.** `npx wrangler deploy`. (These two are for a brand-new server only; from then on use `npm run release`, below.) The first time, Wrangler may ask you to pick a `workers.dev` subdomain. It prints your server's address, like `https://trackr-sync.<you>.workers.dev`.
 7. **Set the two secrets.** `npm run secrets` prints two random values. Run `npx wrangler secret put API_TOKEN` and paste the first, then `npx wrangler secret put TOKEN_KEY` and paste the second. Keep the API_TOKEN somewhere safe (a password manager): every device needs it.
 8. **Register the redirect address with Spotify.** In https://developer.spotify.com/dashboard, open your app, choose Edit, and under Redirect URIs add `https://trackr-sync.<you>.workers.dev/auth/callback` exactly. Keep the existing `http://127.0.0.1:43821/callback` entry. Save.
-9. **Connect the desktop app.** In the app, open Settings → Sync server, paste the address and the API token, and click Connect. The window reloads in cloud mode. Then click **Connect Spotify**, approve in the browser, and close the tab when it says "Connected to Spotify". (Without the app: set `$env:STATS_SYNC_URL` and `$env:STATS_SYNC_TOKEN`, then `npm run connect`.)
-10. **Check it.** `npm run status` (with the same two variables set), or Settings → Sync server. `npx wrangler tail` shows each cron run live.
-11. **Share your export.** Import your Extended Streaming History folder again in the app (Settings → Data). Locally it's all duplicates, so nothing changes, but this time it is uploaded to the server so other devices get it.
+9. **Connect the desktop app.** In the app, open Settings → Sync and devices, paste the address and the API token, and click Connect. The window reloads in cloud mode. Then click **Connect Spotify**, approve in the browser, and close the tab when it says "Connected to Spotify". (Without the app: set `$env:STATS_SYNC_URL` and `$env:STATS_SYNC_TOKEN`, then `npm run connect`.)
+10. **Check it.** `npm run status` (with the same two variables set), or Settings → Sync and devices. `npx wrangler tail` shows each cron run live.
+11. **Share your export.** Import your Extended Streaming History folder again in the app (Settings → Library). Locally it's all duplicates, so nothing changes, but this time it is uploaded to the server so other devices get it.
 
 Moving from direct mode loses nothing: local data stays, and the server's plays merge in on the first pull.
 

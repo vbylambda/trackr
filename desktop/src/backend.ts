@@ -371,17 +371,17 @@ export async function enrich(maxRequests = 100) {
   return new EnrichmentQueue(db, spotify, { minIntervalMs: settings.get().spotify.enrichmentIntervalMs }).run(maxRequests);
 }
 
-/** Settings → System: start Trackr (minimised) when Windows starts. Stored by Windows, not in settings. */
+/** Settings → App: start Trackr (minimised) when Windows starts. Stored by Windows, not in settings. */
 export const autostart = {
   get: (): Promise<boolean> => autostartIsEnabled(),
   set: (on: boolean): Promise<void> => (on ? autostartEnable() : autostartDisable()),
 };
 
-/** Settings → System: closing the window hides it to the tray and syncing carries on. */
+/** Settings → App: closing the window hides it to the tray and syncing carries on. */
 export const setCloseToTray = (on: boolean): Promise<void> => invoke("set_close_to_tray", { enabled: on });
 
 /**
- * Settings → System → Updates, and the "Update ready" banner. Releases are
+ * Settings → App → Updates, and the "Update ready" banner. Releases are
  * built and signed by GitHub Actions (.github/workflows/release.yml); the
  * app only installs a download whose signature matches the public key in
  * tauri.conf.json.

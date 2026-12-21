@@ -33,7 +33,7 @@ Trackr is installed for your user only (`%LOCALAPPDATA%\Trackr`), with Start men
 
 There are two modes.
 
-- **With the sync server (recommended).** Your own free Cloudflare Worker (`cloud/`) polls Spotify every 15 minutes around the clock and holds the master copy of every play it has seen. Each device keeps its own full database (so stats work offline) and pulls new plays, gaps and shared exports from the server every 5 minutes while it's open, and when you press Sync now. An export imported on any device is uploaded once and imported by every other device. Set it up with `cloud/README.md`, then Settings → Sync server.
+- **With the sync server (recommended).** Your own free Cloudflare Worker (`cloud/`) polls Spotify every 15 minutes around the clock and holds the master copy of every play it has seen. Each device keeps its own full database (so stats work offline) and pulls new plays, gaps and shared exports from the server every 5 minutes while it's open, and when you press Sync now. An export imported on any device is uploaded once and imported by every other device. Set it up with `cloud/README.md`, then Settings → Sync and devices.
 - **Direct (fallback).** The desktop app polls Spotify itself every 30 minutes, only while it is open. Spotify only keeps your last 50 plays, so time with the app closed can lose plays; those periods show up as sync gaps, and re-importing a fresh export fills them.
 
 Either way, Spotify's Extended Streaming History export is the complete record; the API only fills in plays newer than your latest export.

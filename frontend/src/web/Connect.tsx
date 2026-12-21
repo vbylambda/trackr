@@ -63,8 +63,8 @@ export function Connect({ handle, onDone, initialCode, initialServer }: { handle
         {mode === "pair" ? (
           <>
             <label className="small muted" htmlFor="code">Pairing code</label>
-            <input id="code" className="input" style={{ width: "100%" }} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} placeholder="From Settings → Sync server → Add a device" />
-            <p className="small muted">In the desktop app, open Settings → Sync server → Add a device, and type the code here. Codes work once, for 10 minutes. (Scanning the QR code also works, but on iPhone it opens Safari rather than the Home Screen app.)</p>
+            <input id="code" className="input" style={{ width: "100%" }} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} placeholder="From Settings → Sync and devices → Add a device" />
+            <p className="small muted">In the desktop app, open Settings → Sync and devices → Add a device, and type the code here. Codes work once, for 10 minutes. (Scanning the QR code also works, but on iPhone it opens Safari rather than the Home Screen app.)</p>
           </>
         ) : (
           <>

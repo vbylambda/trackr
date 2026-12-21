@@ -206,7 +206,7 @@ export interface StatsApi {
 
 export interface DataSource {
   readonly kind: "demo" | "tauri" | "web";
-  /** Shown in Settings → Data, e.g. "Demo library (synthetic)". */
+  /** Shown in Settings → App, e.g. "Demo library (synthetic)". */
   readonly label: string;
   stats: StatsApi;
   getStatsSettings(): StatsSettings;
@@ -295,7 +295,7 @@ export interface PairedDevice {
 /** Where the web app lives; pairing QR codes open it. */
 export const WEB_APP_URL = "https://vbylambda.github.io/trackr/";
 
-/** What Settings → Sync server shows. */
+/** What Settings → Sync and devices shows. */
 export interface CloudInfo {
   connected: boolean;
   url: string | null;
