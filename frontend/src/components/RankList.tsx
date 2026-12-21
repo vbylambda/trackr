@@ -95,4 +95,5 @@ export const links = {
   artist: (name: string, p?: string) => href(["artist", name], { p }),
   track: (key: string, p?: string) => href(["track", key], { p }),
   album: (artist: string, album: string, p?: string) => href(["album", artist, album], { p }),
+  playlist: (id: string, p?: string) => href(["playlist", id], { p }),
 };

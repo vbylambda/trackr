@@ -9,6 +9,7 @@ import { CloudClient, CloudTokenSource, CloudError } from "../../core/src/cloud/
 import { pullFromCloud, uploadExportFiles, gzip, EXPORT_PART_BYTES } from "../../core/src/cloud/sync.js";
 import { importExport, type ExtendedHistoryRow } from "../../core/src/importer/export-importer.js";
 import { listSyncGaps, syncStatus } from "../../core/src/spotify/sync.js";
+import { StatsEngine } from "../../core/src/stats/engine.js";
 import { SpotifyClient } from "../../core/src/spotify/client.js";
 
 const T0 = Date.parse("2026-12-01T12:00:00Z");
@@ -286,4 +287,33 @@ test("POST /v1/edits validates input", async () => {
   assert.equal(ok.status, 200);
   const rows = s.db.raw.prepare("SELECT uid, revoked, body FROM edits").all();
   assert.deepEqual(rows.map((r) => ({ ...r })), [{ uid: "abc", revoked: 1, body: null }]);
+});
+
+test("playlist of each play reaches devices, and a device that synced before this existed catches up once", async () => {
+  const s = setup();
+  await s.signIn();
+  for (let i = 0; i < 12; i++) s.spotify.play(track(`t${i % 3}`), T0 + i * 200_000);
+  s.spotify.recent.forEach((p, i) => { p.context = i < 8 ? { type: "playlist", uri: "spotify:playlist:p1" } : null; });
+  await s.cron();
+  const cloud = new CloudClient({ url: ORIGIN, apiToken: API_TOKEN, fetch: s.workerFetch });
+  let requests: number[] = [];
+  const changes = cloud.changes.bind(cloud);
+  cloud.changes = (cur) => { requests.push(cur.plays); return changes(cur, 5); };
+  const fresh = await device();
+  await pullFromCloud(fresh, cloud, { timeZone: TZ });
+  const playlists = async (db: NodeSqliteAdapter) => (await new StatsEngine(db, { timeZone: TZ }).topPlaylists()).map((p) => [p.id, p.plays]);
+  assert.deepEqual(await playlists(fresh), [["p1", 8]]);
+  assert.equal(requests.filter((c) => c === 0).length, 1, "a new device doesn't read everything twice");
+
+  // An older version kept the plays but not where they were started.
+  const old = await device();
+  await pullFromCloud(old, cloud, { timeZone: TZ });
+  await old.transaction([{ sql: "DELETE FROM play_contexts" }, { sql: "DELETE FROM kv WHERE key = 'cloud.contexts_backfilled'" }]);
+  const before = JSON.stringify(await old.select("SELECT * FROM plays ORDER BY play_id"));
+  await pullFromCloud(old, cloud, { timeZone: TZ });
+  assert.deepEqual(await playlists(old), [["p1", 8]]);
+  assert.equal(JSON.stringify(await old.select("SELECT * FROM plays ORDER BY play_id")), before, "plays are not touched");
+  requests = [];
+  await pullFromCloud(old, cloud, { timeZone: TZ });
+  assert.equal(requests.length, 1, "only once");
 });

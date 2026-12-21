@@ -11,6 +11,7 @@ import { Onboarding } from "./pages/Onboarding";
 import type { DataSource } from "./data/types";
 import "@fontsource-variable/inter";
 import "./styles.css";
+import "./extras.css";
 
 // Pages other than Home and Top load on first visit, so start-up parses
 // and keeps in memory only what the first screen needs.
@@ -20,7 +21,9 @@ const Insights = lazy(() => import("./pages/Insights").then((m) => ({ default: m
 const Streams = lazy(() => import("./pages/Streams").then((m) => ({ default: m.Streams })));
 const ArtistPage = lazy(() => import("./pages/Detail").then((m) => ({ default: m.ArtistPage })));
 const TrackPage = lazy(() => import("./pages/Detail").then((m) => ({ default: m.TrackPage })));
+const PlaylistPage = lazy(() => import("./pages/Playlist").then((m) => ({ default: m.PlaylistPage })));
 const AlbumPage = lazy(() => import("./pages/Detail").then((m) => ({ default: m.AlbumPage })));
+const Compare = lazy(() => import("./pages/Compare").then((m) => ({ default: m.Compare })));
 
 /**
  * The whole UI. The desktop app renders <App source={tauriSource} />, the
@@ -86,7 +89,7 @@ function Shell() {
   useEffect(() => { document.querySelector(".main")?.scrollTo({ top: 0 }); window.scrollTo({ top: 0 }); }, [pageKey]);
 
   const tab = route.path[0] ?? settings.defaultTab;
-  const navTab = ["artist", "track", "album"].includes(tab) ? (route.query.get("from") ?? "top") : tab === "streams" ? "settings" : tab;
+  const navTab = ["artist", "track", "album", "playlist"].includes(tab) ? (route.query.get("from") ?? "top") : tab === "streams" ? "settings" : tab === "compare" ? (route.path[1] === "periods" ? "stats" : "top") : tab;
 
   let page;
   if (hasData === false && tab !== "settings") page = <Onboarding />;
@@ -94,11 +97,13 @@ function Shell() {
     case "top": page = <Top />; break;
     case "stats": page = <Stats />; break;
     case "insights": page = <Insights />; break;
+    case "compare": page = <Compare />; break;
     case "streams": page = <Streams />; break;
     case "settings": page = <SettingsPage />; break;
     case "artist": page = <ArtistPage key={pageKey} />; break;
     case "track": page = <TrackPage key={pageKey} />; break;
     case "album": page = <AlbumPage key={pageKey} />; break;
+    case "playlist": page = <PlaylistPage key={pageKey} />; break;
     default: page = <Home />;
   }
 

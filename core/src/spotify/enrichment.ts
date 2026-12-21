@@ -1,16 +1,22 @@
 import { BUMP_DATA_REV, type DbAdapter } from "../db/adapter.js";
-import { RateLimitedError, SpotifyApiError, type SpotifyClient } from "./client.js";
+import { RateLimitedError, SpotifyApiError, type Album, type SpotifyClient } from "./client.js";
+import type { Stmt } from "../db/adapter.js";
 import { artistMetadataStatement, trackMetadataStatements } from "./metadata.js";
 
 /**
  * Background metadata enrichment.
  *
- * Since Feb 2026, Development Mode has no batch lookups, so this costs one
- * request per unknown track and one per unknown artist. Album art comes free
- * with each track response (no album calls). A long export may hold 10–30k
- * distinct tracks, i.e. hours of requests at a polite pace, so:
- * - most-played tracks go first, so top lists get artwork early, and
- *   tracks and artists take turns, so artist photos don't wait for every track;
+ * Spotify's quota counts looked-up items, batched or not (see client.ts), and
+ * a long export may hold 10–30k distinct tracks, so the aim is to need fewer
+ * lookups:
+ * - one track lookup brings the album's art, which is given at once to every
+ *   other track with the same artist and album name (`shareAlbumStatement`);
+ * - tracks with no art go first, most played first, so artwork costs about
+ *   one lookup per album instead of one per track;
+ * - the remaining details (length, credits) come from one album lookup when
+ *   two or more of its tracks still need them. Album listings have no ISRC,
+ *   so those tracks have none stored;
+ * - tracks and artists take turns, so artist photos don't wait for every track;
  * - requests are spaced by `minIntervalMs`, widened after each long rate limit;
  * - a 429 pauses the queue for Retry-After, remembered across restarts, and
  *   the run resumes after it;
@@ -48,6 +54,31 @@ function isItemError(e: unknown): boolean {
 
 const MAX_ATTEMPTS = 3;
 const PERMANENT = 99;
+
+/** kv key: this album's track list has been asked for, so don't ask again. */
+const albumKey = (albumId: string) => `enrich.album.${albumId}`;
+
+/**
+ * Points tracks without an album at the one found for another track with the
+ * same artist and album name. They stay unenriched: this only gives them
+ * artwork early, and their own lookup corrects the album if it differs
+ * (another edition under the same name).
+ */
+function shareAlbumStatement(fromTrackKey: string): Stmt {
+  return {
+    sql: `UPDATE tracks SET album_id = src.album_id
+            FROM (SELECT track_key, artist_name, album_name, album_id FROM tracks WHERE track_key = ?) AS src
+           WHERE tracks.artist_name = src.artist_name COLLATE NOCASE AND tracks.album_name = src.album_name COLLATE NOCASE
+             AND tracks.album_id IS NULL AND src.album_id IS NOT NULL`,
+    params: [fromTrackKey],
+  };
+}
+/** The same for the whole library: tracks filled in by a sync or another device bring art too. */
+const SHARE_ALL_ALBUMS = `UPDATE tracks SET album_id = src.album_id
+    FROM (SELECT lower(artist_name) AS artist, lower(album_name) AS album, MIN(album_id) AS album_id FROM tracks
+           WHERE enriched_at IS NOT NULL AND album_id IS NOT NULL AND album_name IS NOT NULL
+           GROUP BY 1, 2) AS src
+   WHERE tracks.album_id IS NULL AND lower(tracks.artist_name) = src.artist AND lower(tracks.album_name) = src.album`;
 
 /**
  * What the queue remembers between runs and app restarts (kv 'enrich.state'):
@@ -156,10 +187,10 @@ export class EnrichmentQueue {
     };
 
     const trackBatch = async (): Promise<number> => {
-      const batch = await this.db.select<{ track_key: string; spotify_id: string }>(
-        `SELECT t.track_key, t.spotify_id FROM tracks t
+      const batch = await this.db.select<{ track_key: string; spotify_id: string; album_id: string | null }>(
+        `SELECT t.track_key, t.spotify_id, t.album_id FROM tracks t
           WHERE t.enriched_at IS NULL AND t.spotify_id IS NOT NULL AND t.enrich_attempts < ${MAX_ATTEMPTS}
-          ORDER BY (SELECT COUNT(*) FROM plays p WHERE p.track_key = t.track_key) DESC
+          ORDER BY t.album_id IS NOT NULL, (SELECT COUNT(*) FROM plays p WHERE p.track_key = t.track_key) DESC
           LIMIT ?`,
         [Math.min(this.batchSize, maxRequests - requests)],
       );
@@ -167,10 +198,32 @@ export class EnrichmentQueue {
       for (const row of batch) {
         if (this.stopped || requests >= maxRequests) break;
         n++;
+        // An earlier lookup in this batch may have covered this track.
+        const [cur] = await this.db.select<{ enriched_at: number | null; album_id: string | null }>(
+          "SELECT enriched_at, album_id FROM tracks WHERE track_key = ?", [row.track_key],
+        );
+        if (!cur || cur.enriched_at !== null) continue;
+        if (row.album_id === null && cur.album_id !== null) continue; // has art now: its details can wait
+        if (cur.album_id !== null && (await this.albumWorthAsking(cur.album_id))) {
+          const albumId = cur.album_id;
+          await step(
+            () => this.client.album(albumId),
+            async (a) => void (p.tracksDone += await this.saveAlbum(albumId, a)),
+            () => this.markAlbumAsked(albumId), // fall back to one lookup per track
+          );
+          continue; // tracks the album didn't list are picked up by a later batch
+        }
         await step(
           () => this.client.track(row.spotify_id),
           async (t) => {
-            if (t) await this.db.transaction(trackMetadataStatements(t, this.now()));
+            // Stored under the id asked for: Spotify may answer with a
+            // relinked copy, and this row would then be asked for forever.
+            if (t) {
+              await this.db.transaction([
+                ...trackMetadataStatements({ ...t, id: row.spotify_id, uri: row.track_key }, this.now()),
+                shareAlbumStatement(row.track_key),
+              ]);
+            }
             else await this.markTrack(row.track_key, true, "empty response");
             p.tracksDone++;
           },
@@ -208,6 +261,8 @@ export class EnrichmentQueue {
     try {
       const holdMs = (await this.holdUntil()) - this.now();
       if (holdMs > 0) throw new RateLimitedError(holdMs); // Spotify's wait outlives an app restart
+      changed = (await this.db.execute(SHARE_ALL_ALBUMS)).changes > 0;
+      await flush();
       // Tracks and artists take turns, a batch each. Artist ids are only known
       // once one of the artist's tracks has been looked up, and the most-played
       // tracks go first, so the most-played artists get their photos within
@@ -243,6 +298,43 @@ export class EnrichmentQueue {
     p.remainingArtists = rem.artists;
     onProgress?.({ ...p });
     return p;
+  }
+
+  /** One album lookup beats track lookups once two of its tracks are waiting. */
+  private async albumWorthAsking(albumId: string): Promise<boolean> {
+    const [r] = await this.db.select<{ n: number; asked: number }>(
+      `SELECT COUNT(*) AS n, EXISTS (SELECT 1 FROM kv WHERE key = ?) AS asked FROM tracks
+        WHERE album_id = ? AND enriched_at IS NULL AND spotify_id IS NOT NULL AND enrich_attempts < ${MAX_ATTEMPTS}`,
+      [albumKey(albumId), albumId],
+    );
+    return r!.n >= 2 && !r!.asked;
+  }
+
+  private albumAskedStatement(albumId: string): Stmt {
+    return { sql: "INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", params: [albumKey(albumId), String(this.now())] };
+  }
+
+  private async markAlbumAsked(albumId: string): Promise<void> {
+    await this.db.transaction([this.albumAskedStatement(albumId)]);
+  }
+
+  /** Fills in the library's waiting tracks from an album's track list. Returns how many. */
+  private async saveAlbum(albumId: string, a: Album | null): Promise<number> {
+    const listed = new Map((a?.tracks?.items ?? []).filter((t) => t?.id).map((t) => [t.id, t]));
+    const waiting = await this.db.select<{ track_key: string; spotify_id: string }>(
+      "SELECT track_key, spotify_id FROM tracks WHERE album_id = ? AND enriched_at IS NULL AND spotify_id IS NOT NULL",
+      [albumId],
+    );
+    const stmts: Stmt[] = [];
+    let found = 0;
+    for (const w of waiting) {
+      const t = listed.get(w.spotify_id);
+      if (!a || !t) continue;
+      stmts.push(...trackMetadataStatements({ ...t, uri: w.track_key, album: a }, this.now()));
+      found++;
+    }
+    await this.db.transaction([...stmts, this.albumAskedStatement(albumId)]);
+    return found;
   }
 
   private async holdUntil(): Promise<number> {

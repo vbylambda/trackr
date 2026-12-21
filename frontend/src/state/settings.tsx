@@ -138,15 +138,6 @@ export const DEFAULTS: Settings = {
   closeToTray: false,
 };
 
-export const GROUPS: Record<string, (keyof Settings)[]> = {
-  appearance: ["accent", "accentFromArt", "glass", "background", "density", "radius", "fontScale", "motion", "numberFormat", "durationUnit"],
-  layout: ["homeModules", "homeListLength", "homePeriod", "statsCharts", "defaultTab", "defaultRank", "topView", "podium", "showShareBars", "showRankChange", "sidebarCollapsed"],
-  counting: ["minPlaySec", "includeEstimated", "includeIncognito"],
-  time: ["timeZone", "weekStart", "clock", "avgBasis"],
-  spotify: ["pollMinutes", "nowPlayingSec"],
-  insights: ["notableArtist", "notableTrack", "notableAlbum", "insightListLength", "sessionGapMin", "anniversaryWindowDays", "zMinAvg", "diversityKind", "discoveryKind", "raceTopN", "raceStep", "raceFrameMs", "cumulativeTopN", "confirmSingleDelete"],
-};
-
 /**
  * Where settings persist. The browser uses localStorage; the desktop app can
  * pass the backend's SettingsStore (same get/patch shape) instead.
@@ -187,8 +178,6 @@ interface Ctx {
   settings: Settings;
   set: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
   patch: (p: Partial<Settings>) => void;
-  resetGroup: (group: keyof typeof GROUPS) => void;
-  resetAll: () => void;
   accent: AccentTokens;
   /** Set by the now-playing card when "accent from album art" is on. */
   setArtAccent: (hex: string | null) => void;
@@ -213,14 +202,6 @@ export function SettingsProvider({ children, persistence = localPersistence }: {
 
   const patch = useCallback((p: Partial<Settings>) => setSettings((s) => ({ ...s, ...p })), []);
   const set = useCallback(<K extends keyof Settings>(k: K, v: Settings[K]) => setSettings((s) => ({ ...s, [k]: v })), []);
-  const resetGroup = useCallback((g: keyof typeof GROUPS) => {
-    setSettings((s) => {
-      const next = { ...s };
-      for (const k of GROUPS[g]) (next as Record<string, unknown>)[k] = DEFAULTS[k];
-      return next;
-    });
-  }, []);
-  const resetAll = useCallback(() => setSettings(DEFAULTS), []);
 
   const effectiveAccent = settings.accentFromArt && artAccent ? artAccent : settings.accent;
   const accent = useMemo(() => deriveAccent(effectiveAccent), [effectiveAccent]);
@@ -244,7 +225,7 @@ export function SettingsProvider({ children, persistence = localPersistence }: {
     r.dataset.motion = reducedMotion ? "reduce" : "full";
   }, [accent, settings.radius, settings.fontScale, settings.glass, settings.background, settings.density, reducedMotion]);
 
-  const value = useMemo<Ctx>(() => ({ settings, set, patch, resetGroup, resetAll, accent, setArtAccent, reducedMotion }), [settings, set, patch, resetGroup, resetAll, accent, reducedMotion]);
+  const value = useMemo<Ctx>(() => ({ settings, set, patch, accent, setArtAccent, reducedMotion }), [settings, set, patch, accent, reducedMotion]);
   return <SettingsCtx.Provider value={value}>{children}</SettingsCtx.Provider>;
 }
 

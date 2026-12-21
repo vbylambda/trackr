@@ -7,7 +7,9 @@
     "frontend"
   ],
   "scripts": {
-    "test": "npm test -w core",
+    "test": "npm test -w core && npm run test:release",
+    "test:release": "node --test scripts/release.test.mjs",
+    "set-version": "node scripts/set-version.mjs",
     "dev": "npm run tauri -w desktop -- dev",
     "build": "npm run tauri -w desktop -- build",
     "install-app": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-app.ps1"

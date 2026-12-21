@@ -175,8 +175,8 @@ Five items need backend work before the UI can show them; the rest are display l
 
 **Display limits to design around (no fix planned):**
 
-- **Estimated minutes.** API plays have `ms_played` estimated as the full track length, so minutes since the last export are slightly high. Mark them, and let Settings exclude them.
-- **Featured artists.** In export-only mode artists are grouped by primary artist name, so features don't count toward the featured artist, and two artists with the same name merge. Enrichment fills `track_artists`, but the engine doesn't use it for rankings yet.
+- **Estimated minutes.** API plays have `ms_played` estimated as the track length, or the time since the previous play ended if that is shorter (`core/src/spotify/live-minutes.ts`), so minutes since the last export are still slightly high. Mark them, and let Settings exclude them.
+- **Featured artists.** Artists are grouped by name, so two artists with the same name merge. Once Spotify's track details are in, a play also counts for each featured artist (`core/src/stats/credits.ts`), and an artist's page can show the featured part on its own.
 - **Artwork arrives slowly.** Enrichment is one API call per item, about 3 hours for 20k tracks, most-played first. Top lists fill in quickly; long tails stay on placeholders for a while.
 - **Skip rate.** Export plays only; the API carries no skip data.
 - **Rank-change arrows** need two queries per list. That is cheap for presets but doubles the cost on All time, where there is no previous period, so arrows are hidden there.

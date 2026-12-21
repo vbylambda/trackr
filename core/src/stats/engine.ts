@@ -1,7 +1,12 @@
 import type { DbAdapter, SqlValue } from "../db/adapter.js";
 import { APP_TIME_ZONE, LocalTimeConverter, localDateMs, localDateString } from "../util/time.js";
+import { ARTIST_CREDITS, artistMatch } from "./credits.js";
 import type { Insights } from "./insights.js";
+import type { ItemAlbum, ItemFacts, ItemRef, ItemYear, NextTrack } from "./items.js";
 import { readEnrichmentState } from "../spotify/enrichment.js";
+import * as extras from "./extras.js";
+
+export { artistMatch };
 
 /** Inclusive local-date range, "YYYY-MM-DD". Either end may be omitted. */
 export interface DateRange {
@@ -45,9 +50,13 @@ export interface TopArtist {
   artistId: string | null;
   imageUrl: string | null;
   imageSmall: string | null;
+  /** Includes plays of tracks the artist is only featured on. */
   plays: number;
   ms: number;
   tracks: number;
+  /** The part of `plays` and `ms` where the artist is featured, not the main artist. */
+  featuredPlays: number;
+  featuredMs: number;
 }
 export interface TopAlbum {
   name: string;
@@ -96,14 +105,14 @@ export interface Streaks {
 }
 
 /** Expression giving the album grouping key (name-based so export and API rows agree). */
-const ALBUM_KEY = "lower(t.artist_name) || '|' || lower(coalesce(t.album_name, ''))";
+export const ALBUM_KEY = "lower(t.artist_name) || '|' || lower(coalesce(t.album_name, ''))";
 
 /**
  * The track a row counts as. A track merged into another (edits/merges.ts)
  * has canon_key set; its name, artist and album already match the kept
  * track, so only per-track grouping needs this.
  */
-const CANON = "coalesce(t.canon_key, t.track_key)";
+export const CANON = "coalesce(t.canon_key, t.track_key)";
 
 /**
  * `p.track_key IN (...)`: every track that counts as the same track as the
@@ -126,7 +135,7 @@ export interface PlayFilter {
   edited?: boolean;
 }
 
-const sameTrack = () => `p.track_key IN (
+export const sameTrack = () => `p.track_key IN (
   SELECT track_key FROM tracks WHERE track_key = (SELECT coalesce(canon_key, track_key) FROM tracks WHERE track_key = ?)
   UNION ALL SELECT track_key FROM tracks WHERE canon_key = (SELECT coalesce(canon_key, track_key) FROM tracks WHERE track_key = ?))`;
 
@@ -138,6 +147,8 @@ const sameTrack = () => `p.track_key IN (
 const CACHED = [
   "totals", "topTracks", "topArtists", "topAlbums", "timeline", "listeningClock", "weekdayHourGrid",
   "discoveryCounts", "monthOfYear", "periodSummary", "dayOfWeek", "albumDetail", "artistDetail", "trackDetail",
+  "topPlaylists", "playlistDetail", "contextBreakdown", "mostSkipped", "podcasts",
+  "itemFacts", "itemYears", "playedNext", "artistAlbums",
 ] as const;
 
 export class StatsEngine {
@@ -314,7 +325,8 @@ export class StatsEngine {
       `SELECT coalesce(SUM(x.n), 0) AS plays,
               coalesce(SUM(x.ms), 0) AS ms,
               COUNT(DISTINCT ${CANON}) AS tracks,
-              COUNT(DISTINCT lower(t.artist_name)) AS artists,
+              (SELECT COUNT(DISTINCT lower(c.name)) FROM (SELECT DISTINCT p.track_key FROM plays p WHERE ${f.sql}) y
+                 JOIN ${ARTIST_CREDITS} c ON c.track_key = y.track_key) AS artists,
               COUNT(DISTINCT CASE WHEN t.album_name IS NOT NULL THEN ${ALBUM_KEY} END) AS albums,
               (SELECT COUNT(DISTINCT p.ts_local / 86400000) FROM plays p WHERE ${f.sql}) AS activeDays,
               ${first} AS firstTs,
@@ -322,7 +334,7 @@ export class StatsEngine {
          FROM (SELECT p.track_key, COUNT(*) AS n, SUM(p.ms_played) AS ms
                  FROM plays p WHERE ${f.sql} GROUP BY p.track_key) x
          JOIN tracks t ON t.track_key = x.track_key`,
-      [...f.params, ...f.params, ...f.params, ...f.params],
+      [...f.params, ...f.params, ...f.params, ...f.params, ...f.params],
     );
     return r!;
   }
@@ -351,11 +363,14 @@ export class StatsEngine {
     const f = this.filter(range);
     return this.db.select<TopArtist>(
       `SELECT x.name, ar.artist_id AS artistId, ar.image_url AS imageUrl, ar.image_small AS imageSmall,
-              x.plays, x.ms, x.tracks
-         FROM (SELECT MIN(t.artist_name) AS name, SUM(pt.n) AS plays, SUM(pt.ms) AS ms, COUNT(DISTINCT ${CANON}) AS tracks
+              x.plays, x.ms, x.tracks, x.featuredPlays, x.featuredMs
+         FROM (SELECT coalesce(MIN(CASE WHEN c.featured = 0 THEN c.name END), MIN(c.name)) AS name,
+                      SUM(pt.n) AS plays, SUM(pt.ms) AS ms, COUNT(DISTINCT ${CANON}) AS tracks,
+                      SUM(pt.n * c.featured) AS featuredPlays, SUM(pt.ms * c.featured) AS featuredMs
                  FROM (SELECT p.track_key, COUNT(*) AS n, SUM(p.ms_played) AS ms FROM plays p WHERE ${f.sql} GROUP BY p.track_key) pt
                  JOIN tracks t ON t.track_key = pt.track_key
-                GROUP BY lower(t.artist_name)
+                 JOIN ${ARTIST_CREDITS} c ON c.track_key = pt.track_key
+                GROUP BY lower(c.name)
                 ORDER BY ${this.orderBy(by)}
                 LIMIT ? OFFSET ?) x
          LEFT JOIN artists ar ON ar.artist_id = (
@@ -480,10 +495,10 @@ export class StatsEngine {
       );
     }
     return this.db.select(
-      `SELECT lower(t.artist_name) AS key, MIN(t.artist_name) AS name, MIN(t.artist_name) AS artistName,
+      `SELECT lower(c.name) AS key, MIN(c.name) AS name, MIN(c.name) AS artistName,
               MIN(x.lo) AS firstTs, SUM(x.n) AS plays
-         FROM (${perTrack}) x JOIN tracks t ON t.track_key = x.track_key
-        GROUP BY lower(t.artist_name)
+         FROM (${perTrack}) x JOIN ${ARTIST_CREDITS} c ON c.track_key = x.track_key
+        GROUP BY lower(c.name)
        HAVING MIN(x.lo_local) >= ? AND MIN(x.lo_local) < ?
         ORDER BY firstTs DESC
         LIMIT ?`,
@@ -501,8 +516,8 @@ export class StatsEngine {
       `WITH pt AS (SELECT p.track_key, MIN(p.ts_local) AS f FROM plays p WHERE ${all.sql} GROUP BY p.track_key)
        SELECT (SELECT COUNT(*) FROM (SELECT MIN(pt.f) AS f FROM pt JOIN tracks t ON t.track_key = pt.track_key
                                       GROUP BY ${CANON}) WHERE f >= ? AND f < ?) AS tracks,
-              (SELECT COUNT(*) FROM (SELECT MIN(pt.f) AS f FROM pt JOIN tracks t ON t.track_key = pt.track_key
-                                      GROUP BY lower(t.artist_name)) WHERE f >= ? AND f < ?) AS artists`,
+              (SELECT COUNT(*) FROM (SELECT MIN(pt.f) AS f FROM pt JOIN ${ARTIST_CREDITS} c ON c.track_key = pt.track_key
+                                      GROUP BY lower(c.name)) WHERE f >= ? AND f < ?) AS artists`,
       [...all.params, lo, hi, lo, hi],
     );
     return { tracks: r!.tracks, artists: r!.artists };
@@ -513,7 +528,7 @@ export class StatsEngine {
   async artistHistory(artistName: string, granularity: Granularity = "month", range: DateRange = {}, opts: { weekStart?: 0 | 1 } = {}): Promise<Bucket[]> {
     const f = this.filter(range);
     return this.db.select<Bucket>(
-      bucketed(granularity, opts.weekStart ?? 1, `FROM plays p JOIN tracks t ON t.track_key = p.track_key WHERE ${f.sql} AND t.artist_name = ? COLLATE NOCASE`),
+      bucketed(granularity, opts.weekStart ?? 1, `FROM plays p WHERE ${f.sql} AND ${artistMatch("p")}`),
       [...f.params, artistName],
     );
   }
@@ -523,22 +538,29 @@ export class StatsEngine {
     return this.db.select<Bucket>(bucketed(granularity, opts.weekStart ?? 1, `FROM plays p WHERE ${f.sql} AND ${sameTrack()}`), [...f.params, trackKey, trackKey]);
   }
 
+  /**
+   * One artist's page. plays, ms and tracks include tracks the artist is
+   * only featured on; featuredPlays and featuredMs are that part of them.
+   */
   async artistDetail(artistName: string, range: DateRange = {}) {
     const f = this.filter(range);
-    const [summary] = await this.db.select<{ plays: number; ms: number; tracks: number; firstTs: number | null; lastTs: number | null }>(
+    // 1 when the artist is credited on the track but isn't its main artist (binds the name).
+    const FEATURED = "(t.artist_name <> ? COLLATE NOCASE)";
+    const [summary] = await this.db.select<{ plays: number; ms: number; tracks: number; firstTs: number | null; lastTs: number | null; featuredPlays: number; featuredMs: number }>(
       `SELECT COUNT(*) AS plays, coalesce(SUM(p.ms_played), 0) AS ms, COUNT(DISTINCT ${CANON}) AS tracks,
-              MIN(p.ts) AS firstTs, MAX(p.ts) AS lastTs
+              MIN(p.ts) AS firstTs, MAX(p.ts) AS lastTs,
+              coalesce(SUM(${FEATURED}), 0) AS featuredPlays, coalesce(SUM(p.ms_played * ${FEATURED}), 0) AS featuredMs
          FROM plays p JOIN tracks t ON t.track_key = p.track_key
-        WHERE ${f.sql} AND t.artist_name = ? COLLATE NOCASE`,
-      [...f.params, artistName],
+        WHERE ${f.sql} AND ${artistMatch("p")}`,
+      [artistName, artistName, ...f.params, artistName],
     );
-    const topTracks = await this.db.select<TopTrack>(
+    const topTracks = await this.db.select<TopTrack & { featured: number }>(
       `SELECT ${CANON} AS trackKey, MIN(t.name) AS name, MIN(t.artist_name) AS artistName, MIN(t.album_name) AS albumName,
-              MAX(al.image_url) AS imageUrl, MAX(al.image_small) AS imageSmall, COUNT(*) AS plays, SUM(p.ms_played) AS ms
+              MAX(al.image_url) AS imageUrl, MAX(al.image_small) AS imageSmall, COUNT(*) AS plays, SUM(p.ms_played) AS ms, ${FEATURED} AS featured
          FROM plays p JOIN tracks t ON t.track_key = p.track_key LEFT JOIN albums al ON al.album_id = t.album_id
-        WHERE ${f.sql} AND t.artist_name = ? COLLATE NOCASE
+        WHERE ${f.sql} AND ${artistMatch("p")}
         GROUP BY ${CANON} ORDER BY plays DESC, ms DESC LIMIT 20`,
-      [...f.params, artistName],
+      [artistName, ...f.params, artistName],
     );
     const [artist] = await this.db.select<{ artistId: string; imageUrl: string | null; genres: string | null }>(
       `SELECT artist_id AS artistId, image_url AS imageUrl, genres FROM artists WHERE name = ? COLLATE NOCASE
@@ -574,6 +596,35 @@ export class StatsEngine {
     return { ...track, ...summary!, skipRate: skips.rate };
   }
 
+  // ---------------------------------------------------------------- one item in depth (see items.ts)
+
+  /** Rank, share, best day, streaks, hours, weekdays, skips and milestones of one artist, track or album. */
+  async itemFacts(ref: ItemRef, range: DateRange = {}, nowUtcMs = Date.now()): Promise<ItemFacts> {
+    const [m, totals] = await Promise.all([import("./items.js"), this.totals(range)]);
+    const f = { range: this.filter(range), all: this.filter({}), anyLength: this.filter(range, { minMs: false }) };
+    return m.itemFacts(this.db, ref, f, range, totals, this.localDay(nowUtcMs));
+  }
+
+  /** Streams, minutes and rank per calendar year, from the item's first year to this one. */
+  async itemYears(ref: ItemRef, nowUtcMs = Date.now()): Promise<ItemYear[]> {
+    const m = await import("./items.js");
+    return m.itemYears(this.db, ref, (r) => this.filter(r), new Date(this.localDay(nowUtcMs) * 86_400_000).getUTCFullYear());
+  }
+
+  /** Tracks most often played straight after this one. */
+  async playedNext(trackKey: string, range: DateRange = {}, limit = 5): Promise<{ repeats: number; next: NextTrack[] }> {
+    return (await import("./items.js")).playedNext(this.db, trackKey, this.filter(range), this.settings.minPlayMs, limit);
+  }
+
+  async artistAlbums(artistName: string, range: DateRange = {}, limit = 20): Promise<ItemAlbum[]> {
+    return (await import("./items.js")).artistAlbums(this.db, artistName, this.filter(range), limit);
+  }
+
+  /** Local day number (days since 1970-01-01). */
+  private localDay(utcMs: number): number {
+    return Math.floor(new LocalTimeConverter(this.settings.timeZone).toLocal(utcMs) / 86_400_000);
+  }
+
   // ---------------------------------------------------------------- behaviour
 
   /**
@@ -595,8 +646,8 @@ export class StatsEngine {
   /** Most-skipped tracks (with at least `minPlays` starts) in the range. */
   async mostSkipped(range: DateRange = {}, minPlays = 5, limit = 20) {
     const f = this.filter(range, { minMs: false });
-    return this.db.select<{ trackKey: string; name: string; artistName: string; plays: number; skips: number; rate: number }>(
-      `SELECT x.trackKey, t.name, t.artist_name AS artistName, x.plays, x.skips, x.rate
+    return this.db.select<{ trackKey: string; name: string; artistName: string; imageSmall: string | null; plays: number; skips: number; rate: number }>(
+      `SELECT x.trackKey, t.name, t.artist_name AS artistName, al.image_small AS imageSmall, x.plays, x.skips, x.rate
          FROM (SELECT ${CANON} AS trackKey, COUNT(*) AS plays,
                       SUM(CASE WHEN p.skipped = 1 OR p.reason_end = 'fwdbtn' THEN 1 ELSE 0 END) AS skips,
                       1.0 * SUM(CASE WHEN p.skipped = 1 OR p.reason_end = 'fwdbtn' THEN 1 ELSE 0 END) / COUNT(*) AS rate
@@ -605,6 +656,7 @@ export class StatsEngine {
                 GROUP BY ${CANON} HAVING COUNT(*) >= ?
                 ORDER BY rate DESC, plays DESC LIMIT ?) x
          JOIN tracks t ON t.track_key = x.trackKey
+         LEFT JOIN albums al ON al.album_id = t.album_id
         ORDER BY x.rate DESC, x.plays DESC`,
       [...f.params, minPlays, limit],
     );
@@ -660,8 +712,8 @@ export class StatsEngine {
       [like, like, limit],
     );
     const artists = await this.db.select<{ name: string }>(
-      `SELECT MIN(artist_name) AS name FROM tracks WHERE artist_name LIKE ? ESCAPE '\\'
-        GROUP BY lower(artist_name) LIMIT ?`,
+      `SELECT MIN(name) AS name FROM ${ARTIST_CREDITS} WHERE name LIKE ? ESCAPE '\\'
+        GROUP BY lower(name) ORDER BY MIN(featured) LIMIT ?`,
       [like, limit],
     );
     return { tracks, artists: artists.map((a) => a.name) };
@@ -831,9 +883,10 @@ export class StatsEngine {
 
   /** How far artwork/metadata enrichment has got. */
   async enrichmentStatus() {
-    const [t] = await this.db.select<{ total: number; enriched: number; failed: number; local: number }>(
+    const [t] = await this.db.select<{ total: number; enriched: number; art: number; failed: number; local: number }>(
       `SELECT COUNT(*) AS total,
               coalesce(SUM(enriched_at IS NOT NULL), 0) AS enriched,
+              coalesce(SUM(album_id IS NOT NULL AND spotify_id IS NOT NULL), 0) AS art,
               coalesce(SUM(enriched_at IS NULL AND spotify_id IS NOT NULL AND enrich_attempts >= 3), 0) AS failed,
               coalesce(SUM(spotify_id IS NULL), 0) AS local
          FROM tracks`,
@@ -843,7 +896,7 @@ export class StatsEngine {
     );
     const st = await readEnrichmentState(this.db);
     return {
-      tracks: { total: t!.total, enriched: t!.enriched, failed: t!.failed, notOnSpotify: t!.local, remaining: t!.total - t!.enriched - t!.failed - t!.local },
+      tracks: { total: t!.total, enriched: t!.enriched, withArtwork: t!.art, failed: t!.failed, notOnSpotify: t!.local, remaining: t!.total - t!.enriched - t!.failed - t!.local },
       artists: { total: a!.total, enriched: a!.enriched, remaining: a!.total - a!.enriched },
       /** Set while Spotify has asked for a wait (ms since epoch). */
       pausedUntil: st.holdUntil > Date.now() ? st.holdUntil : null,
@@ -858,13 +911,24 @@ export class StatsEngine {
     );
     return rows.map((r) => Number(r.y));
   }
+
+  // ---------------------------------------------------------------- playlists and podcasts (extras.ts)
+
+  topPlaylists(range: DateRange = {}, by: RankBy = "plays") { return extras.topPlaylists(this.db, this.filter(range), range, by); }
+  playlistDetail(id: string, range: DateRange = {}) { return extras.playlistDetail(this.db, this.filter(range), range, id); }
+  playlistHistory(id: string, granularity: Granularity = "month", range: DateRange = {}, opts: { weekStart?: 0 | 1 } = {}) {
+    return extras.playlistHistory(this.db, this.filter(range), range, id, (from) => bucketed(granularity, opts.weekStart ?? 1, from));
+  }
+  contextBreakdown(range: DateRange = {}) { return extras.contextBreakdown(this.db, this.filter(range), range); }
+  contextsSince() { return extras.contextsSince(this.db); }
+  podcasts(range: DateRange = {}) { return extras.podcastStats(this.db, range, this.settings.minPlayMs); }
 }
 
 /**
  * Weekday of a play, 0 = Sunday like SQLite's %w, by integer maths
  * (1970-01-01 was a Thursday). ts_local is never negative.
  */
-const WEEKDAY = "(p.ts_local / 86400000 + 4) % 7";
+export const WEEKDAY = "(p.ts_local / 86400000 + 4) % 7";
 
 /**
  * Buckets plays per day/week/month/year. Plays are first summed per local

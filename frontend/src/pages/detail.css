@@ -1,0 +1,95 @@
+/* Detail pages (artist, track, album) and comparisons. */
+
+.hero-links { align-items: center; }
+.hero-compare { margin-right: 6px; }
+.hero-links a.hero-compare:hover { color: var(--text); }
+.list-more { padding: 12px var(--pad); border-top: 1px solid var(--line); text-align: center; }
+.list-more .link-btn { min-height: 32px; padding: 0 12px; font-weight: 600; }
+
+/* facts */
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 20px; margin: 0; }
+.facts dt { font-size: 0.8rem; color: var(--muted); }
+.facts dd { margin: 2px 0 0; display: grid; gap: 1px; }
+.facts b { font-size: 1.12rem; font-weight: 550; letter-spacing: -0.01em; }
+.facts small { font-size: 0.78rem; color: var(--muted); overflow-wrap: anywhere; }
+.milestone { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+.milestone-h { display: flex; justify-content: space-between; gap: 12px; font-size: 0.86rem; color: var(--muted); }
+.milestone-h b { color: var(--text); font-variant-numeric: tabular-nums; }
+.milestone-b { height: 6px; margin: 10px 0 8px; border-radius: 3px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+.milestone-b i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.milestone-l { font-size: 0.78rem; }
+
+/* year by year */
+.years { width: 100%; border-collapse: collapse; }
+.years tbody th { width: 52px; text-align: left; font-weight: 550; color: var(--muted); }
+.years td, .years tbody th { padding: 7px 0; }
+.years-b i { display: block; height: 8px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--accent); }
+.years-v { width: 124px; text-align: right; white-space: nowrap; }
+.years-v small { color: var(--muted); }
+.years-r { width: 58px; text-align: right; color: var(--muted); }
+
+/* short linked list */
+.mini-list a { display: flex; align-items: center; gap: 12px; padding: 8px; margin: 0 -8px; border-radius: 10px; transition: background var(--t); }
+.mini-list a:hover { background: rgba(255, 255, 255, 0.04); }
+
+/* comparisons */
+.compare-link { flex: none; }
+.chip.outline { border: 1px solid var(--line-2); }
+.cmp-sides { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.cmp-side { display: flex; align-items: center; gap: 16px; min-height: 104px; min-width: 0; padding: 18px; background: var(--card); border: 1px solid var(--line); border-top: 3px solid var(--line); border-radius: var(--r-lg); }
+.cmp-side.empty-side { justify-content: center; border: 1px dashed var(--line-2); color: var(--muted); font-weight: 550; gap: 8px; }
+.cmp-side.empty-side:hover { color: var(--text); background: var(--raised); }
+.cmp-t { display: grid; justify-items: start; gap: 2px; min-width: 0; }
+.cmp-t a { max-width: 100%; min-width: 0; }
+.cmp-t b { display: block; max-width: 100%; font-size: 1.2rem; font-weight: 650; letter-spacing: -0.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmp-t small { max-width: 100%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmp-t .link-btn { min-height: 28px; text-decoration: underline; text-underline-offset: 3px; }
+.cmp-try { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.86rem; }
+.pick-h { padding: 12px 18px 0; font-size: 0.78rem; color: var(--muted); }
+
+.versus { width: 100%; max-width: 860px; margin: 0 auto; border-collapse: collapse; table-layout: fixed; }
+.versus thead th { padding: 0 0 10px; font-size: 0.86rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.versus thead th:first-child, .versus td:first-child { text-align: right; }
+.versus thead th:last-child, .versus td:last-child { text-align: left; }
+.versus tr > :nth-child(2) { width: 44%; padding-left: 24px; padding-right: 24px; }
+.versus tbody th { padding-top: 11px; padding-bottom: 11px; font-size: 0.82rem; font-weight: 500; color: var(--muted); text-align: center; }
+.versus td { font-size: 1.02rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.versus td.lead { color: var(--text); font-weight: 650; }
+.vs-bar { display: flex; gap: 2px; height: 6px; margin-top: 6px; }
+.vs-bar i { flex-basis: 0; border-radius: 0 3px 3px 0; }
+.vs-bar i:first-child { border-radius: 3px 0 0 3px; }
+
+.cmp-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 calc(var(--pad) * 2); }
+.cmp-lists h3 { font-size: 0.9rem; font-weight: 600; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmp-lists .rank .rank-row { margin: 0; padding-left: 0; padding-right: 0; }
+.cmp-lists .rank-v .sec { display: none; }
+
+.period-pick { display: grid; gap: 12px; }
+.period-pick h3 { font-size: 0.84rem; color: var(--muted); font-weight: 600; margin-top: 4px; }
+.period-dates { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.period-dates label { display: grid; gap: 4px; font-size: 0.78rem; color: var(--muted); }
+
+@media (min-width: 700px) {
+  .cmp-chart .rl-legend { grid-template-columns: repeat(2, minmax(0, 400px)); }
+}
+/* Six tiles (an artist with featured minutes) need room for a full date in each. */
+@media (min-width: 861px) and (max-width: 1439px) {
+  .page > .stat-tiles.detail-tiles:has(> :nth-child(6)) { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+}
+@media (max-width: 699px) {
+  .cmp-sides { gap: 6px; align-items: stretch; }
+  .cmp-side { flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; min-height: 0; }
+  .cmp-side.empty-side { align-items: center; min-height: 120px; }
+  .cmp-t b { font-size: 1.02rem; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .cmp-t small { white-space: normal; }
+  .cmp-t .link-btn { min-height: 40px; }
+  .cmp-swap { align-self: center; width: 40px; }
+  .versus tr > :nth-child(2) { padding-left: 10px; padding-right: 10px; }
+  .versus td { font-size: 0.88rem; }
+  .cmp-lists { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .facts { gap: 16px; }
+  .years-v { width: 104px; }
+  .years-r { width: 48px; }
+  .compare-link { min-height: 40px; }
+  .hero-compare { min-height: 40px; }
+}
