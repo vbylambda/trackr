@@ -114,6 +114,18 @@ async function fakeEnrichment(db: SqlJsAdapter, lib: SynthArtist[]): Promise<Map
       }
     });
   }
+  // Every fourth artist with a photo is featured on the previous one's first album, so featured credits show up.
+  const known = lib.filter((a) => stmts.some((s) => s.sql.startsWith("INSERT INTO artists") && s.params![1] === a.name));
+  known.forEach((a, i) => {
+    const host = known[i - 1];
+    if (i % 4 !== 1 || !host) return;
+    for (const t of host.albums[0]!.tracks.slice(0, 3)) {
+      stmts.push({
+        sql: "INSERT OR IGNORE INTO track_artists(track_key, artist_id, position) SELECT t.track_key, a.artist_id, 1 FROM tracks t, artists a WHERE t.track_key = ? AND a.name = ?",
+        params: [t.uri, a.name],
+      });
+    }
+  });
   await db.transaction([...stmts, BUMP_DATA_REV]);
   return art;
 }

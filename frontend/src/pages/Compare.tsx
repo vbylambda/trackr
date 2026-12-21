@@ -148,7 +148,7 @@ function refOf(kind: ItemKind, id: string): ItemRef {
 }
 const NOUN: Record<ItemKind, string> = { artists: "an artist", tracks: "a track", albums: "an album" };
 
-interface ItemData extends Side { plays: number; ms: number; tracks: number | null; firstTs: number | null; lastTs: number | null; topTracks: TopTrack[] }
+interface ItemData extends Side { plays: number; ms: number; tracks: number | null; featuredMs?: number; firstTs: number | null; lastTs: number | null; topTracks: TopTrack[] }
 
 function useItem(kind: ItemKind, id: string | null, range: DateRange, period: string) {
   const { source } = useData();
@@ -156,7 +156,7 @@ function useItem(kind: ItemKind, id: string | null, range: DateRange, period: st
     const ref = refOf(kind, id!);
     if (ref.kind === "artist") {
       const d = await source.stats.artistDetail(ref.name, range);
-      return { name: d.name, image: d.imageUrl, round: true, link: links.artist(d.name, period), plays: d.plays, ms: d.ms, tracks: d.tracks, firstTs: d.firstTs, lastTs: d.lastTs, topTracks: d.topTracks };
+      return { name: d.name, image: d.imageUrl, round: true, link: links.artist(d.name, period), plays: d.plays, ms: d.ms, tracks: d.tracks, featuredMs: d.featuredMs, firstTs: d.firstTs, lastTs: d.lastTs, topTracks: d.topTracks };
     }
     if (ref.kind === "track") {
       const d = await source.stats.trackDetail(ref.trackKey, range);
@@ -199,6 +199,7 @@ function Items({ kind, range, period, by, today }: { kind: ItemKind; range: Date
     const out: Row[] = [
       num("Streams", da.plays, db.plays, n),
       num("Minutes", da.ms / 60_000, db.ms / 60_000, n),
+      ...(da.featuredMs || db.featuredMs ? [num("Featured minutes", (da.featuredMs ?? 0) / 60_000, (db.featuredMs ?? 0) / 60_000, n)] : []),
       { label: `Rank by ${by === "plays" ? "streams" : "minutes"}`, text: [ra ? `#${n(ra)}` : "–", rb ? `#${n(rb)}` : "–"], lead: ra === rb ? null : (ra ?? Infinity) < (rb ?? Infinity) ? 0 : 1 },
       { label: "Share of all minutes", text: [sharePct(x.ms, x.totalMs, fmt), sharePct(y.ms, y.totalMs, fmt)], lead: x.ms === y.ms ? null : x.ms > y.ms ? 0 : 1 },
     ];
