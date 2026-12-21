@@ -12,6 +12,7 @@ import type {
   DateRange,
   EnrichmentStatus,
   Granularity,
+  ItemRef,
   RankBy,
   SearchResult,
   StatsApi,
@@ -64,6 +65,11 @@ export class EngineStats implements StatsApi {
   async artistDetail(name: string, r: DateRange) { return (await this.engine.artistDetail(name, r)) as ArtistDetail; }
   async trackDetail(key: string, r: DateRange) { return (await this.engine.trackDetail(key, r)) as unknown as TrackDetail; }
   async albumDetail(artist: string, album: string, r: DateRange) { return (await this.engine.albumDetail(artist, album, r)) as AlbumDetail; }
+
+  itemFacts(ref: ItemRef, r: DateRange) { return this.engine.itemFacts(ref, r); }
+  itemYears(ref: ItemRef) { return this.engine.itemYears(ref); }
+  playedNext(key: string, r: DateRange, limit: number) { return this.engine.playedNext(key, r, limit); }
+  artistAlbums(name: string, r: DateRange, limit: number) { return this.engine.artistAlbums(name, r, limit); }
 
   insights() { return this.engine.insights(); }
   listPlays(opts: ListPlaysOptions) { return this.engine.listPlays(opts); }

@@ -21,6 +21,7 @@ const Streams = lazy(() => import("./pages/Streams").then((m) => ({ default: m.S
 const ArtistPage = lazy(() => import("./pages/Detail").then((m) => ({ default: m.ArtistPage })));
 const TrackPage = lazy(() => import("./pages/Detail").then((m) => ({ default: m.TrackPage })));
 const AlbumPage = lazy(() => import("./pages/Detail").then((m) => ({ default: m.AlbumPage })));
+const Compare = lazy(() => import("./pages/Compare").then((m) => ({ default: m.Compare })));
 
 /**
  * The whole UI. The desktop app renders <App source={tauriSource} />, the
@@ -86,7 +87,7 @@ function Shell() {
   useEffect(() => { document.querySelector(".main")?.scrollTo({ top: 0 }); window.scrollTo({ top: 0 }); }, [pageKey]);
 
   const tab = route.path[0] ?? settings.defaultTab;
-  const navTab = ["artist", "track", "album"].includes(tab) ? (route.query.get("from") ?? "top") : tab === "streams" ? "settings" : tab;
+  const navTab = ["artist", "track", "album"].includes(tab) ? (route.query.get("from") ?? "top") : tab === "streams" ? "settings" : tab === "compare" ? (route.path[1] === "periods" ? "stats" : "top") : tab;
 
   let page;
   if (hasData === false && tab !== "settings") page = <Onboarding />;
@@ -94,6 +95,7 @@ function Shell() {
     case "top": page = <Top />; break;
     case "stats": page = <Stats />; break;
     case "insights": page = <Insights />; break;
+    case "compare": page = <Compare />; break;
     case "streams": page = <Streams />; break;
     case "settings": page = <SettingsPage />; break;
     case "artist": page = <ArtistPage key={pageKey} />; break;

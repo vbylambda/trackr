@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Header } from "../components/Shell";
+import { CompareLink, Header } from "../components/Shell";
 import { Card, Delta, Segmented, Skeleton, Stat, Ticker } from "../components/ui";
 import { Bars, CalendarHeatmap, HourHeatmap, RadialClock, ShareBars, TimeChart } from "../charts/charts";
 import { MultiLine } from "../charts/insight-charts";
@@ -37,7 +37,7 @@ export function Stats() {
 
   return (
     <>
-      <Header title="Stats" sub={periodLabel(period)} period={period} by={by} />
+      <Header title="Stats" right={<CompareLink kind="periods" />} sub={periodLabel(period)} period={period} by={by} />
       <div className="page">
         <div className={`stat-tiles ${t.loading && t.data ? "is-loading" : ""}`}>
           {t.data && days !== null && dur ? (

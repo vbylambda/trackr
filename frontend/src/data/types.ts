@@ -12,6 +12,7 @@ import type {
 } from "@core/stats/engine";
 import type { PlayRow } from "@core/stats/engine";
 import type { Insights, Entity, EntityKind } from "@core/stats/insights";
+import type { ItemAlbum, ItemFacts, ItemRef, ItemYear, NextTrack } from "@core/stats/items";
 import type { BulkEditResult, BulkPatch, EditListItem, PlayPatch, UndoToken } from "@core/edits/edits";
 import type { MergeCandidate, MergeKind, MergeListItem, MergeRef, MergeUndoToken } from "@core/edits/merges";
 import type { DuplicateItem, DuplicateReport, DuplicateSuggestion } from "@core/edits/duplicates";
@@ -71,6 +72,8 @@ export interface EditsApi {
 
 export type { Bucket, DateRange, Granularity, RankBy, Streaks, StatsSettings, TopAlbum, TopArtist, TopTrack, Totals };
 
+export type { ItemAlbum, ItemFacts, ItemRef, ItemYear, NextTrack };
+
 export type WeekStart = 0 | 1;
 
 export interface NowPlaying {
@@ -109,9 +112,12 @@ export interface ArtistDetail {
   plays: number;
   ms: number;
   tracks: number;
+  /** The part of `plays` and `ms` from tracks where this artist is only featured. */
+  featuredPlays?: number;
+  featuredMs?: number;
   firstTs: number | null;
   lastTs: number | null;
-  topTracks: TopTrack[];
+  topTracks: (TopTrack & { featured?: number })[];
 }
 
 export interface TrackDetail {
@@ -194,6 +200,13 @@ export interface StatsApi {
   trackHistory(trackKey: string, g: Granularity, range: DateRange, weekStart: WeekStart): Promise<Bucket[]>;
   albumDetail(artistName: string, albumName: string, range: DateRange): Promise<AlbumDetail>;
   albumHistory(artistName: string, albumName: string, g: Granularity, range: DateRange, weekStart: WeekStart): Promise<Bucket[]>;
+  /** Rank, share, best day, streaks, listening times, skips and milestones of one item. */
+  itemFacts(ref: ItemRef, range: DateRange): Promise<ItemFacts>;
+  /** Streams, minutes and rank per calendar year, always over all time. */
+  itemYears(ref: ItemRef): Promise<ItemYear[]>;
+  /** Tracks most often played straight after this one. */
+  playedNext(trackKey: string, range: DateRange, limit: number): Promise<{ repeats: number; next: NextTrack[] }>;
+  artistAlbums(name: string, range: DateRange, limit: number): Promise<ItemAlbum[]>;
   /** Gaps, streaks, sessions, monthly rankings and chart series (one in-memory pass per data change). */
   insights(): Promise<Insights>;
   /** Raw plays for the stream editor, newest first. */
