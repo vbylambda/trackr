@@ -1,3 +1,4 @@
+import { href as routeHref } from "../state/router";
 import { useEffect, useState, type ReactNode } from "react";
 import { Art, Empty, SkeletonRows } from "./ui";
 import { Icon } from "./Icon";
@@ -95,7 +96,7 @@ export function NotableNote({ kind, min }: { kind: "artist" | "track" | "album";
   if (min <= 1) return null;
   return (
     <p className="chart-note">
-      Only {kind}s with {min.toLocaleString()}+ streams in this period, so one-offs don't crowd the list. <a className="link-btn" href="#/settings?s=insights">Change</a>
+      Only {kind}s with {min.toLocaleString()}+ streams in this period, so one-offs don't crowd the list. <a className="link-btn" href={routeHref(["settings", "insights"], { at: `notable${kind[0].toUpperCase()}${kind.slice(1)}` })}>Change</a>
     </p>
   );
 }

@@ -3,7 +3,8 @@ import { useEffect, useState, useCallback } from "react";
 /**
  * Hash router: works from file://, in Tauri, and on any static host.
  *   #/home  #/top/artists?p=6m&by=minutes  #/stats?p=all
- *   #/artist/<name>  #/track/<key>  #/album/<artist>/<album>  #/settings
+ *   #/artist/<name>  #/track/<key>  #/album/<artist>/<album>
+ *   #/settings  #/settings/insights?at=sessionGapMin
  */
 export interface Route {
   path: string[];

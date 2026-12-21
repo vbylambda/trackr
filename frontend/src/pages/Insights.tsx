@@ -187,7 +187,7 @@ function Sessions({ range, period }: { range: DateRange; period: string }) {
   const gap = settings.sessionGapMin;
   const q = useInsight(["sessions", range, gap], (i) => i.sessions(range, gap));
   return (
-    <ICard title="Longest sessions" note={<p className="chart-note">A session ends after {gap} minutes without listening. <a className="link-btn" href="#/settings">Change</a></p>}>
+    <ICard title="Longest sessions" note={<p className="chart-note">A session ends after {gap} minutes without listening. <a className="link-btn" href="#/settings/insights?at=sessionGapMin">Change</a></p>}>
       {q.data && (
         <div className="mini-stats ins-mini">
           <Stat label="Sessions" value={fmt.num(q.data.count)} />
