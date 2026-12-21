@@ -218,6 +218,25 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
     `CREATE INDEX IF NOT EXISTS merges_to ON merges(kind, to_key)`,
     `CREATE INDEX IF NOT EXISTS merges_pending ON merges(pending) WHERE pending = 1`,
   ],
+  // v5: where live plays were started from, and playlist names (spotify/playlists.ts).
+  // Keyed like the API play, not by play_id: an export import replaces that row.
+  [
+    `CREATE TABLE IF NOT EXISTS play_contexts (
+       track_key TEXT NOT NULL,
+       ts        INTEGER NOT NULL,
+       type      TEXT NOT NULL,
+       uri       TEXT NOT NULL,
+       PRIMARY KEY (track_key, ts)
+     ) WITHOUT ROWID`,
+    `CREATE INDEX IF NOT EXISTS play_contexts_uri ON play_contexts(uri, ts)`,
+    `CREATE TABLE IF NOT EXISTS playlists (
+       uri        TEXT PRIMARY KEY,
+       name       TEXT,
+       owner      TEXT,
+       checked_at INTEGER NOT NULL,
+       failed     INTEGER NOT NULL DEFAULT 0
+     ) WITHOUT ROWID`,
+  ],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -2,6 +2,7 @@ import type { DbAdapter, SqlValue } from "../db/adapter.js";
 import { APP_TIME_ZONE, LocalTimeConverter, localDateMs, localDateString } from "../util/time.js";
 import type { Insights } from "./insights.js";
 import { readEnrichmentState } from "../spotify/enrichment.js";
+import * as extras from "./extras.js";
 
 /** Inclusive local-date range, "YYYY-MM-DD". Either end may be omitted. */
 export interface DateRange {
@@ -138,6 +139,7 @@ const sameTrack = () => `p.track_key IN (
 const CACHED = [
   "totals", "topTracks", "topArtists", "topAlbums", "timeline", "listeningClock", "weekdayHourGrid",
   "discoveryCounts", "monthOfYear", "periodSummary", "dayOfWeek", "albumDetail", "artistDetail", "trackDetail",
+  "topPlaylists", "playlistDetail", "contextBreakdown", "mostSkipped", "podcasts",
 ] as const;
 
 export class StatsEngine {
@@ -595,8 +597,8 @@ export class StatsEngine {
   /** Most-skipped tracks (with at least `minPlays` starts) in the range. */
   async mostSkipped(range: DateRange = {}, minPlays = 5, limit = 20) {
     const f = this.filter(range, { minMs: false });
-    return this.db.select<{ trackKey: string; name: string; artistName: string; plays: number; skips: number; rate: number }>(
-      `SELECT x.trackKey, t.name, t.artist_name AS artistName, x.plays, x.skips, x.rate
+    return this.db.select<{ trackKey: string; name: string; artistName: string; imageSmall: string | null; plays: number; skips: number; rate: number }>(
+      `SELECT x.trackKey, t.name, t.artist_name AS artistName, al.image_small AS imageSmall, x.plays, x.skips, x.rate
          FROM (SELECT ${CANON} AS trackKey, COUNT(*) AS plays,
                       SUM(CASE WHEN p.skipped = 1 OR p.reason_end = 'fwdbtn' THEN 1 ELSE 0 END) AS skips,
                       1.0 * SUM(CASE WHEN p.skipped = 1 OR p.reason_end = 'fwdbtn' THEN 1 ELSE 0 END) / COUNT(*) AS rate
@@ -605,6 +607,7 @@ export class StatsEngine {
                 GROUP BY ${CANON} HAVING COUNT(*) >= ?
                 ORDER BY rate DESC, plays DESC LIMIT ?) x
          JOIN tracks t ON t.track_key = x.trackKey
+         LEFT JOIN albums al ON al.album_id = t.album_id
         ORDER BY x.rate DESC, x.plays DESC`,
       [...f.params, minPlays, limit],
     );
@@ -859,6 +862,17 @@ export class StatsEngine {
     );
     return rows.map((r) => Number(r.y));
   }
+
+  // ---------------------------------------------------------------- playlists and podcasts (extras.ts)
+
+  topPlaylists(range: DateRange = {}, by: RankBy = "plays") { return extras.topPlaylists(this.db, this.filter(range), range, by); }
+  playlistDetail(id: string, range: DateRange = {}) { return extras.playlistDetail(this.db, this.filter(range), range, id); }
+  playlistHistory(id: string, granularity: Granularity = "month", range: DateRange = {}, opts: { weekStart?: 0 | 1 } = {}) {
+    return extras.playlistHistory(this.db, this.filter(range), range, id, (from) => bucketed(granularity, opts.weekStart ?? 1, from));
+  }
+  contextBreakdown(range: DateRange = {}) { return extras.contextBreakdown(this.db, this.filter(range), range); }
+  contextsSince() { return extras.contextsSince(this.db); }
+  podcasts(range: DateRange = {}) { return extras.podcastStats(this.db, range, this.settings.minPlayMs); }
 }
 
 /**

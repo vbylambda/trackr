@@ -18,7 +18,7 @@ test("authorize URL and redirect validation", async () => {
   const req = await buildAuthorizeUrl({ clientId: "cid", redirectUri: "http://127.0.0.1:43821/callback" });
   const u = new URL(req.url);
   assert.equal(u.searchParams.get("code_challenge_method"), "S256");
-  assert.equal(u.searchParams.get("scope"), "user-read-recently-played user-top-read user-read-currently-playing");
+  assert.equal(u.searchParams.get("scope"), "user-read-recently-played user-top-read user-read-currently-playing playlist-read-private");
   assert.equal(parseRedirect(`http://127.0.0.1:43821/callback?code=abc&state=${req.state}`, req.state), "abc");
   assert.throws(() => parseRedirect("http://127.0.0.1:43821/callback?code=abc&state=evil", req.state), AuthError);
   assert.throws(() => parseRedirect("http://127.0.0.1:43821/callback?error=access_denied", req.state), AuthError);

@@ -180,6 +180,46 @@ export interface CumulativeSeries { keys: string[]; series: { entity: Entity; /*
 export interface RaceData { entities: Entity[]; frames: { key: string; ids: number[]; values: number[] }[] }
 export interface ScatterPoints { ts: Float64Array; ms: Int32Array; artist: Int32Array; artists: Entity[] }
 
+export type MilestoneMetric = "plays" | "hours" | "artists" | "tracks";
+export interface MilestoneReached { metric: MilestoneMetric; value: number; ts: number; /** The track or artist that got you there. */ entity: Entity }
+export interface MilestoneNext {
+  metric: MilestoneMetric;
+  current: number;
+  /** The milestone before (0 if none), so progress can be drawn between the two. */
+  previous: number;
+  next: number;
+  /** Local date it is reached at the pace of the last 90 days; null when that is over 5 years away. */
+  eta: string | null;
+}
+export interface ItemMilestone { entity: Entity; value: number; ts: number; plays: number }
+export interface ItemNearMilestone { entity: Entity; next: number; plays: number; toGo: number }
+export interface ForgottenItem { entity: Entity; plays: number; ms: number; lastTs: number; /** Calendar year you played it most. */ bestYear: number; bestYearPlays: number }
+export interface FindItem { entity: Entity; firstTs: number; plays: number }
+
+/** Milestones per metric; past the last one they repeat at its `step`. */
+const MILESTONES: Record<MilestoneMetric, { at: number[]; step: number }> = {
+  plays: { at: [1000, 5000, 10_000, 25_000, 50_000, 75_000, 100_000], step: 50_000 },
+  hours: { at: [100, 500, 1000, 2500, 5000, 7500, 10_000], step: 2500 },
+  artists: { at: [100, 250, 500, 1000, 2500, 5000], step: 2500 },
+  tracks: { at: [500, 1000, 2500, 5000, 10_000], step: 5000 },
+};
+const ITEM_MILESTONES: Record<EntityKind, { at: number[]; step: number }> = {
+  artist: { at: [100, 250, 500, 1000], step: 1000 },
+  track: { at: [50, 100, 250, 500], step: 250 },
+  album: { at: [100, 250, 500, 1000], step: 500 },
+};
+/** The first milestone above `v`. */
+export function nextMilestone({ at, step }: { at: number[]; step: number }, v: number): number {
+  const last = at[at.length - 1]!;
+  return at.find((x) => x > v) ?? last + step * (Math.floor((v - last) / step) + 1);
+}
+/** The last milestone at or below `v`, or 0. */
+export function lastMilestone(m: { at: number[]; step: number }, v: number): number {
+  const last = m.at[m.at.length - 1]!;
+  if (v >= last) return last + m.step * Math.floor((v - last) / m.step);
+  return m.at.filter((x) => x <= v).pop() ?? 0;
+}
+
 // ------------------------------------------------------------------ the engine
 
 /**
@@ -719,6 +759,129 @@ export class Insights {
       }
       rows.sort(by === "minutes" ? (a, b) => b.ms - a.ms : (a, b) => b.plays - a.plays || b.ms - a.ms);
       return { total: rows.length, items: rows.slice(0, limit) };
+    });
+  }
+
+  // ---------------------------------------------------------------- milestones and rediscovery (always all time)
+
+  /** Round numbers reached across the whole library, newest first, and the next one for each metric. */
+  milestones(todayLocal: string): { reached: MilestoneReached[]; next: MilestoneNext[] } {
+    return this.cached("milestones", [todayLocal], () => {
+      const reached: MilestoneReached[] = [];
+      const metrics: MilestoneMetric[] = ["plays", "hours", "artists", "tracks"];
+      const total = { plays: 0, hours: 0, artists: 0, tracks: 0 };
+      const target = { plays: 0, hours: 0, artists: 0, tracks: 0 };
+      for (const m of metrics) target[m] = nextMilestone(MILESTONES[m], 0);
+      // Totals as they stood 90 days ago (or at the first play), for the pace.
+      const today = localDateMs(todayLocal);
+      const since = Math.max(today - 89 * DAY, this.n ? this.day[0]! * DAY : today);
+      let before: typeof total | null = null;
+      const firstT = this.firstPlayIndex("track");
+      const firstA = this.firstPlayIndex("artist");
+      let ms = 0;
+      for (let i = 0; i < this.n; i++) {
+        if (!before && this.log.ts[i]! >= since) before = { ...total };
+        const t = this.log.track[i]!;
+        const a = this.artistOf[t]!;
+        ms += this.log.ms[i]!;
+        total.plays++;
+        total.hours = ms / 3_600_000;
+        if (firstT[t] === i) total.tracks++;
+        if (firstA[a] === i) total.artists++;
+        for (const m of metrics) {
+          while (total[m] >= target[m]) {
+            reached.push({ metric: m, value: target[m], ts: this.log.ts[i]!, entity: m === "artists" ? this.entity("artist", a) : this.entity("track", t) });
+            target[m] = nextMilestone(MILESTONES[m], target[m]);
+          }
+        }
+      }
+      const days = Math.max(1, Math.round((today + DAY - since) / DAY));
+      const next = metrics.map((m): MilestoneNext => {
+        const perDay = (total[m] - (before ?? total)[m]) / days;
+        const left = (target[m] - total[m]) / perDay;
+        return { metric: m, current: total[m], previous: lastMilestone(MILESTONES[m], total[m]), next: target[m], eta: this.n && left < 5 * 365 ? localDateString(today + Math.ceil(left) * DAY) : null };
+      });
+      return { reached: reached.reverse(), next };
+    });
+  }
+
+  /** Stream milestones of single artists, tracks or albums: the latest reached, and those closest to their next one. */
+  itemMilestones(kind: EntityKind, todayLocal: string, limit = 50): { reached: Ranked<ItemMilestone>; near: Ranked<ItemNearMilestone> } {
+    return this.cached("itemMilestones", [kind, todayLocal, limit], () => {
+      const scale = ITEM_MILESTONES[kind];
+      const plays = new Int32Array(this.count(kind));
+      const last = new Float64Array(plays.length);
+      const hit = new Float64Array(plays.length); // when the latest milestone was reached
+      const at = new Int32Array(plays.length);
+      const target = new Int32Array(plays.length).fill(nextMilestone(scale, 0));
+      for (let i = 0; i < this.n; i++) {
+        const e = this.ent(kind, i);
+        if (e < 0) continue;
+        last[e] = this.log.ts[i]!;
+        if (++plays[e]! >= target[e]!) {
+          at[e] = target[e]!;
+          hit[e] = this.log.ts[i]!;
+          target[e] = nextMilestone(scale, target[e]!);
+        }
+      }
+      const reached: ItemMilestone[] = [];
+      const near: (ItemNearMilestone & { left: number })[] = [];
+      const active = localDateMs(todayLocal) - 90 * DAY;
+      for (let e = 0; e < plays.length; e++) {
+        if (at[e]) reached.push({ entity: this.entity(kind, e), value: at[e]!, ts: hit[e]!, plays: plays[e]! });
+        // "Close" means the last tenth of the way there, for something you still play.
+        const toGo = target[e]! - plays[e]!;
+        if (last[e]! >= active && toGo <= target[e]! / 10) near.push({ entity: this.entity(kind, e), next: target[e]!, plays: plays[e]!, toGo, left: toGo / target[e]! });
+      }
+      reached.sort((a, b) => b.ts - a.ts);
+      near.sort((a, b) => a.left - b.left || b.next - a.next);
+      return {
+        reached: { total: reached.length, items: reached.slice(0, limit) },
+        near: { total: near.length, items: near.slice(0, limit).map(({ left: _, ...x }) => x) },
+      };
+    });
+  }
+
+  /** Notable items not played for `quietDays` or longer, most streamed first. */
+  forgotten(kind: EntityKind, todayLocal: string, quietDays = 180, notable: Notability = DEFAULT_NOTABILITY, limit = 100): Ranked<ForgottenItem> {
+    return this.cached("forgotten", [kind, todayLocal, quietDays, notable, limit], () => {
+      const { plays, ms } = this.perEntity(kind, {});
+      const last = new Float64Array(plays.length);
+      for (let i = 0; i < this.n; i++) {
+        const e = this.ent(kind, i);
+        if (e >= 0) last[e] = this.log.ts[i]!;
+      }
+      const cutoff = localDateMs(todayLocal) - (quietDays - 1) * DAY;
+      const pick: number[] = [];
+      for (let e = 0; e < plays.length; e++) if (plays[e]! > 0 && plays[e]! >= notable[kind] && last[e]! < cutoff) pick.push(e);
+      pick.sort((a, b) => plays[b]! - plays[a]! || ms[b]! - ms[a]!);
+      const shown = pick.slice(0, limit);
+      const years = new Map(shown.map((e) => [e, new Map<number, number>()]));
+      for (let i = 0; i < this.n; i++) {
+        const m = years.get(this.ent(kind, i));
+        const y = Math.floor(this.month[i]! / 12);
+        if (m) m.set(y, (m.get(y) ?? 0) + 1);
+      }
+      return {
+        total: pick.length,
+        items: shown.map((e) => {
+          const [bestYear, bestYearPlays] = [...years.get(e)!].reduce((a, b) => (b[1] > a[1] ? b : a));
+          return { entity: this.entity(kind, e), plays: plays[e]!, ms: ms[e]!, lastTs: last[e]!, bestYear, bestYearPlays };
+        }),
+      };
+    });
+  }
+
+  /** Items first heard inside the range, newest first, with all their streams since. */
+  latestFinds(kind: EntityKind, range: DateRange = {}, limit = 100): Ranked<FindItem> {
+    return this.cached("latestFinds", [kind, range, limit], () => {
+      const first = this.firstPlayIndex(kind);
+      const { plays } = this.perEntity(kind, {});
+      const [lo, hi] = this.bounds(range);
+      const found: number[] = [];
+      for (let e = 0; e < first.length; e++) if (first[e]! >= lo && first[e]! < hi) found.push(e);
+      found.sort((a, b) => first[b]! - first[a]!);
+      return { total: found.length, items: found.slice(0, limit).map((e) => ({ entity: this.entity(kind, e), firstTs: this.log.ts[first[e]!]!, plays: plays[e]! })) };
     });
   }
 

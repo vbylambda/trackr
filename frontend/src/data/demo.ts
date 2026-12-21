@@ -6,7 +6,7 @@ import { LocalTimeConverter } from "@core/util/time";
 import { BUMP_DATA_REV, type Stmt } from "@core/db/adapter";
 import { SqlJsAdapter } from "./sqljs-adapter";
 import { EngineStats, makeEditsApi } from "./engine-source";
-import { addDemoDuplicates, buildLibrary, generateHistory, coverArt, artistArt, rng, type SynthArtist, type SynthTrack } from "./synth";
+import { addDemoDuplicates, demoPodcasts, buildLibrary, generateHistory, coverArt, artistArt, rng, type SynthArtist, type SynthTrack } from "./synth";
 import type { DataSource, NowPlaying, NowPlayingSource, StatsSettings } from "./types";
 
 /**
@@ -27,6 +27,7 @@ export async function createDemoSource(opts: { onProgress?: (msg: string) => voi
   const now = Date.now();
   const rows = generateHistory(lib, now - 20 * 60_000, 3 * 365 + 40);
   addDemoDuplicates(rows, lib);
+  rows.push(...demoPodcasts(now));
   // Split by year like the real export does.
   const byYear = new Map<string, typeof rows>();
   for (const r of rows) {
@@ -41,6 +42,8 @@ export async function createDemoSource(opts: { onProgress?: (msg: string) => voi
 
   say("Adding artwork to most items (simulated enrichment)");
   const art = await fakeEnrichment(db, lib);
+
+  await fakeContexts(db);
 
   const stats = new EngineStats(db, opts.settings);
   const listeners = new Set<() => void>();
@@ -113,6 +116,25 @@ async function fakeEnrichment(db: SqlJsAdapter, lib: SynthArtist[]): Promise<Map
   }
   await db.transaction([...stmts, BUMP_DATA_REV]);
   return art;
+}
+
+/** Gives the last weeks of plays the playlist, album or artist page they were started from, as live plays have. */
+async function fakeContexts(db: SqlJsAdapter): Promise<void> {
+  const lists = ["Morning commute", "Late night drive", "Focus", "Gym", "Sunday slow", "Summer 2026", null];
+  const r = rng(5);
+  const plays = await db.select<{ track_key: string; ts: number; artist: string }>(
+    "SELECT p.track_key, p.ts, t.artist_name AS artist FROM plays p JOIN tracks t USING (track_key) WHERE p.ts > ? ORDER BY p.ts", [Date.now() - 45 * 86_400_000]);
+  const stmts: Stmt[] = lists.map((name, i) => ({ sql: "INSERT INTO playlists(uri, name, checked_at, failed) VALUES (?, ?, ?, ?)", params: [`spotify:playlist:demo${i}`, name, Date.now(), name ? 0 : 1] }));
+  let at: [string, string] = ["playlist", "spotify:playlist:demo0"];
+  for (const p of plays) {
+    if (r() < 0.2) {
+      const x = r();
+      at = x < 0.55 ? ["playlist", `spotify:playlist:demo${Math.floor(r() * r() * lists.length)}`]
+        : x < 0.75 ? ["collection", "spotify:collection"] : x < 0.9 ? ["album", "spotify:album:demo"] : ["artist", "spotify:artist:demo"];
+    }
+    stmts.push({ sql: "INSERT OR IGNORE INTO play_contexts(track_key, ts, type, uri) VALUES (?, ?, ?, ?)", params: [p.track_key, p.ts, ...at] });
+  }
+  await db.transaction(stmts);
 }
 
 async function insertApiPlay(db: SqlJsAdapter, t: SynthTrack, endMs: number, msPlayed: number, tz: string) {

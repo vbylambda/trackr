@@ -9,16 +9,18 @@ import { useSettings } from "../state/settings";
 import { useFmt, type Fmt } from "../lib/format";
 import { periodLabel } from "../lib/period";
 import { rampColor } from "../lib/color";
+import type { MilestoneMetric } from "@core/stats/insights";
+import { links } from "../components/RankList";
 import type { DateRange, EntityKind, Granularity, Insights as InsightsT, RankBy } from "../data/types";
 import { usePeriod } from "./common";
 
-type Tab = "records" | "habits" | "months" | "charts" | "race";
+type Tab = "records" | "habits" | "months" | "milestones" | "charts";
 const TABS: { id: Tab; label: string }[] = [
   { id: "records", label: "Records" },
   { id: "habits", label: "Habits" },
   { id: "months", label: "Months" },
+  { id: "milestones", label: "Milestones" },
   { id: "charts", label: "Charts" },
-  { id: "race", label: "Race" },
 ];
 
 const KIND_OPTS: { value: EntityKind; label: string }[] = [
@@ -55,11 +57,14 @@ const ltime = (ts: number, clock: "12" | "24") => new Date(ts).toLocaleTimeStrin
 
 export function Insights() {
   const route = useRoute();
-  const tab = (TABS.some((t) => t.id === route.path[1]) ? route.path[1] : "records") as Tab;
+  // The race used to have its own tab; old links open Charts, where it now lives.
+  const asked = route.path[1] === "race" ? "charts" : route.path[1];
+  const tab = (TABS.some((t) => t.id === asked) ? asked : "records") as Tab;
   const { period, by, range, today } = usePeriod("insights", "all");
   return (
     <>
-      <Header title="Insights" sub={periodLabel(period)} period={period} by={by} />
+      {/* Milestones count from your first stream, so a period would only mislead there. */}
+      <Header title="Insights" sub={tab === "milestones" ? "All time" : periodLabel(period)} period={period} by={by} showControls={tab !== "milestones"} />
       <div className="page">
         <div className="subnav">
           <div className="tabs" role="tablist">
@@ -71,8 +76,8 @@ export function Insights() {
         {tab === "records" && <Records range={range} by={by} today={today} period={period} />}
         {tab === "habits" && <Habits range={range} by={by} period={period} />}
         {tab === "months" && <Months range={range} by={by} period={period} />}
+        {tab === "milestones" && <Milestones today={today} />}
         {tab === "charts" && <Charts range={range} by={by} period={period} />}
-        {tab === "race" && <Race range={range} by={by} />}
       </div>
     </>
   );
@@ -230,6 +235,7 @@ function Habits({ range, by, period }: { range: DateRange; by: RankBy; period: s
       <TracksPerArtist range={range} by={by} period={period} />
       <AvgPerTrack range={range} by={by} period={period} />
       <AvgDate range={range} period={period} />
+      <MostSkipped range={range} period={period} />
     </div>
   );
 }
@@ -333,6 +339,22 @@ function AvgDate({ range, period }: { range: DateRange; period: string }) {
   );
 }
 
+/** Skips are only meaningful for tracks that were started a few times. */
+const MIN_STARTS = 10;
+
+function MostSkipped({ range, period }: { range: DateRange; period: string }) {
+  const { source } = useData();
+  const fmt = useFmt();
+  const q = useQuery(["mostSkipped", range], () => source.stats.mostSkipped(range, MIN_STARTS, 100));
+  return (
+    <ICard wide title="Most skipped tracks" note={<p className="chart-note">Share of starts you skipped, for tracks started {MIN_STARTS}+ times. From your Spotify exports only, because live plays carry no skip data.</p>}>
+      <ExpandableList items={q.data} total={q.data?.length} loading={q.loading} render={(t, r) => (
+        <InsightRow rank={r} title={t.name} sub={t.artistName} image={t.imageSmall} href={links.track(t.trackKey, period)} value={fmt.pct(t.rate)} unit="skipped" value2={`${fmt.num(t.skips)} of ${fmt.num(t.plays)}`} unit2="starts" />
+      )} empty={<Empty title="Nothing to show in this period">No track was started {MIN_STARTS} times in the exported part of this period.</Empty>} />
+    </ICard>
+  );
+}
+
 /* ================================================================== months */
 
 const monthLabel = (m: string) => new Date(m + "-01T00:00:00Z").toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
@@ -343,6 +365,7 @@ function Months({ range, by, period }: { range: DateRange; by: RankBy; period: s
       <MonthCounts range={range} period={period} mode="new" />
       <MonthCounts range={range} period={period} mode="unique" />
       <Debuts range={range} by={by} period={period} />
+      <LatestFinds range={range} period={period} />
     </div>
   );
 }
@@ -389,6 +412,106 @@ function Debuts({ range, by, period }: { range: DateRange; by: RankBy; period: s
   );
 }
 
+function LatestFinds({ range, period }: { range: DateRange; period: string }) {
+  const fmt = useFmt();
+  const [kind, setKind] = useState<EntityKind>("artist");
+  const q = useInsight(["latestFinds", kind, range], (i) => i.latestFinds(kind, range));
+  return (
+    <ICard wide title="Latest discoveries" action={<KindSeg value={kind} onChange={setKind} />} note={<p className="chart-note">What you heard for the first time in this period, newest first, with all streams since.</p>}>
+      <ExpandableList items={q.data?.items} total={q.data?.total} resetKey={kind} render={(d) => (
+        <InsightRow entity={d.entity} period={period} sub={`${entitySub(d.entity) ? entitySub(d.entity) + " · " : ""}first heard ${ldate(d.firstTs)}`} value={fmt.num(d.plays)} unit={d.plays === 1 ? "stream" : "streams"} />
+      )} />
+    </ICard>
+  );
+}
+
+/* ================================================================== milestones */
+
+const METRIC: Record<MilestoneMetric, string> = { plays: "streams", hours: "hours", artists: "different artists", tracks: "different tracks" };
+
+function Milestones({ today }: { today: string }) {
+  return (
+    <div className="stats-grid">
+      <NextMilestones today={today} />
+      <ReachedMilestones today={today} />
+      <ItemMilestones today={today} />
+      <Forgotten today={today} />
+    </div>
+  );
+}
+
+function NextMilestones({ today }: { today: string }) {
+  const fmt = useFmt();
+  const q = useInsight(["milestones", today], (i) => i.milestones(today));
+  return (
+    <ICard wide title="Next milestones" note={<p className="chart-note">Dates assume you keep listening as you have over the last 90 days.</p>}>
+      {q.data ? (
+        <div className="ms-next">
+          {q.data.next.map((m) => {
+            const done = Math.min(1, Math.max(0, (m.current - m.previous) / (m.next - m.previous)));
+            return (
+              <div key={m.metric} className="ms-tile">
+                <div className="ms-goal"><b className="num">{fmt.num(m.next)}</b> {METRIC[m.metric]}</div>
+                <div className="ms-bar" role="progressbar" aria-label={`Progress to ${fmt.num(m.next)} ${METRIC[m.metric]}`} aria-valuemin={m.previous} aria-valuemax={m.next} aria-valuenow={Math.floor(m.current)}><i style={{ width: `${done * 100}%` }} /></div>
+                <div className="ms-foot"><span className="num">{fmt.num(Math.floor(m.current))} so far</span><span>{m.eta ? `around ${fmt.date(m.eta, { month: "short", year: "numeric" })}` : "over 5 years away"}</span></div>
+              </div>
+            );
+          })}
+        </div>
+      ) : <Skeleton h={96} />}
+    </ICard>
+  );
+}
+
+function ReachedMilestones({ today }: { today: string }) {
+  const fmt = useFmt();
+  const q = useInsight(["milestones", today], (i) => i.milestones(today));
+  return (
+    <ICard title="Milestones reached">
+      <ExpandableList items={q.data?.reached} total={q.data?.reached.length} render={(m) => (
+        <InsightRow entity={m.entity} title={`${fmt.num(m.value)} ${METRIC[m.metric]}`} sub={`${m.metric === "artists" ? "" : "with "}${m.entity.name}${entitySub(m.entity) ? ` by ${entitySub(m.entity)}` : ""}`} value={ldate(m.ts)} unit="reached" />
+      )} empty={<Empty title="None reached yet">The first is at 1,000 streams or 100 hours.</Empty>} />
+    </ICard>
+  );
+}
+
+function ItemMilestones({ today }: { today: string }) {
+  const fmt = useFmt();
+  const [kind, setKind] = useState<EntityKind>("artist");
+  const [show, setShow] = useState<"reached" | "near">("reached");
+  const q = useInsight(["itemMilestones", kind, today], (i) => i.itemMilestones(kind, today));
+  const noun = kind === "artist" ? "Artist" : kind === "track" ? "Track" : "Album";
+  return (
+    <ICard title={`${noun} milestones`} action={<><KindSeg value={kind} onChange={setKind} /><Segmented size="sm" label="Show milestones" value={show} onChange={setShow} options={[{ value: "reached", label: "Reached" }, { value: "near", label: "Close" }]} /></>}>
+      {show === "reached" ? (
+        <ExpandableList items={q.data?.reached.items} total={q.data?.reached.total} resetKey={kind + show} render={(m) => (
+          <InsightRow entity={m.entity} sub={`${entitySub(m.entity) ? entitySub(m.entity) + " · " : ""}${ldate(m.ts)}`} value={fmt.num(m.value)} unit="streams" />
+        )} empty={<Empty title="None reached yet" />} />
+      ) : (
+        <ExpandableList items={q.data?.near.items} total={q.data?.near.total} resetKey={kind + show} render={(m) => (
+          <InsightRow entity={m.entity} sub={`${entitySub(m.entity) ? entitySub(m.entity) + " · " : ""}${fmt.num(m.plays)} of ${fmt.num(m.next)} streams`} value={fmt.num(m.toGo)} unit="to go" />
+        )} empty={<Empty title="Nothing close right now">Items you played in the last 90 days show here when they are within a tenth of their next milestone.</Empty>} />
+      )}
+    </ICard>
+  );
+}
+
+function Forgotten({ today }: { today: string }) {
+  const fmt = useFmt();
+  const notable = useNotable();
+  const [kind, setKind] = useState<EntityKind>("artist");
+  const [quiet, setQuiet] = useState<90 | 180 | 365>(180);
+  const q = useInsight(["forgotten", kind, today, quiet, notable], (i) => i.forgotten(kind, today, quiet, notable));
+  return (
+    <ICard wide title="Forgotten favourites" action={<><KindSeg value={kind} onChange={setKind} /><Segmented size="sm" label="Not played for" value={quiet} onChange={setQuiet} options={[{ value: 90, label: "3 months" }, { value: 180, label: "6 months" }, { value: 365, label: "1 year" }]} /></>}
+      note={<p className="chart-note">{kind === "artist" ? "Artists" : kind === "track" ? "Tracks" : "Albums"} with {fmt.num(notable[kind])}+ streams that you haven't played for at least {quiet === 90 ? "3 months" : quiet === 180 ? "6 months" : "a year"}.</p>}>
+      <ExpandableList items={q.data?.items} total={q.data?.total} resetKey={kind + quiet} render={(d, r) => (
+        <InsightRow rank={r} entity={d.entity} sub={`${entitySub(d.entity) ? entitySub(d.entity) + " · " : ""}last played ${ldate(d.lastTs)}`} value={fmt.num(d.plays)} unit="streams" value2={d.bestYear} unit2="best year" />
+      )} empty={<Empty title="None forgotten">You still play all your favourites.</Empty>} />
+    </ICard>
+  );
+}
+
 /* ================================================================== charts */
 
 function chartGranularity(i: InsightsT, range: DateRange): Granularity {
@@ -407,6 +530,7 @@ function Charts({ range, by, period }: { range: DateRange; by: RankBy; period: s
       <DiscoveryYear range={range} by={by} />
       <TracksVsStreams range={range} by={by} period={period} />
       <EveryStream range={range} />
+      <Race range={range} by={by} />
     </div>
   );
 }
@@ -578,8 +702,6 @@ function EveryStream({ range }: { range: DateRange }) {
   );
 }
 
-/* ================================================================== race */
-
 function Race({ range, by }: { range: DateRange; by: RankBy }) {
   const { settings, set } = useSettings();
   const [kind, setKind] = useState<EntityKind>("artist");
@@ -598,14 +720,12 @@ function Race({ range, by }: { range: DateRange; by: RankBy }) {
     return (id: number) => cm(String(id));
   }, [data, settings.raceTopN]);
   return (
-    <div className="stats-grid">
-      <ICard wide title={`Bar chart race: top ${settings.raceTopN} by cumulative ${by === "plays" ? "streams" : "minutes"}`}
-        action={<><KindSeg value={kind} onChange={setKind} /><Segmented size="sm" label="Step" value={g} onChange={(v) => set("raceStep", v)} options={[{ value: "week", label: "Weekly" }, { value: "month", label: "Monthly" }]} /></>}>
-        {data ? (
-          <BarRace frames={data.frames} topN={settings.raceTopN} frameMs={g === "week" ? settings.raceFrameMs / 2.5 : settings.raceFrameMs} granularity={g} unit={by === "plays" ? "streams" : "minutes"}
-            label={(id) => data.entities[id]!.name} sub={(id) => data.entities[id]!.artistName} colorOf={color} />
-        ) : <Skeleton h={340} />}
-      </ICard>
-    </div>
+    <ICard wide title={`Bar chart race: top ${settings.raceTopN} by cumulative ${by === "plays" ? "streams" : "minutes"}`}
+      action={<><KindSeg value={kind} onChange={setKind} /><Segmented size="sm" label="Step" value={g} onChange={(v) => set("raceStep", v)} options={[{ value: "week", label: "Weekly" }, { value: "month", label: "Monthly" }]} /></>}>
+      {data ? (
+        <BarRace frames={data.frames} topN={settings.raceTopN} frameMs={g === "week" ? settings.raceFrameMs / 2.5 : settings.raceFrameMs} granularity={g} unit={by === "plays" ? "streams" : "minutes"}
+          label={(id) => data.entities[id]!.name} sub={(id) => data.entities[id]!.artistName} colorOf={color} />
+      ) : <Skeleton h={340} />}
+    </ICard>
   );
 }

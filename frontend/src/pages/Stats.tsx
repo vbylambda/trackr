@@ -7,7 +7,9 @@ import { useData, useQuery } from "../state/data";
 import { useSettings, type StatsChart } from "../state/settings";
 import { useFmt } from "../lib/format";
 import { autoGranularity, daysBetween, periodLabel, addDays } from "../lib/period";
-import type { Bucket, DateRange, Granularity, RankBy } from "../data/types";
+import { ExpandableList, InsightRow } from "../components/InsightList";
+import { href } from "../state/router";
+import type { Bucket, ContextShare, DateRange, Granularity, RankBy } from "../data/types";
 import { usePeriod } from "./common";
 
 const DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -264,9 +266,7 @@ function Extras({ range }: { range: DateRange }) {
   const disc = useQuery(["disc", range], () => source.stats.discoveryCounts(range));
   const skip = useQuery(["skip", range], () => source.stats.skipRate(range));
   const shuf = useQuery(["shuffle", range], () => source.stats.shuffleShare(range));
-  const plat = useQuery(["platforms", range], () => source.stats.platformBreakdown(range));
   const streak = useQuery(["streaks", range], () => source.stats.streaks(range));
-  const names: Record<string, string> = { windows: "Windows", ios: "iPhone / iPad", android: "Android", web: "Web player", speaker: "Speakers", mac: "Mac", tv: "TV", car: "Car", console: "Console", watch: "Watch", linux: "Linux", other: "Other", unknown: "Unknown" };
   return (
     <>
       <Card title="More" className="chart-card">
@@ -278,9 +278,75 @@ function Extras({ range }: { range: DateRange }) {
           <Stat label="Longest streak" value={streak.data ? `${fmt.num(streak.data.longest.days)} d` : "–"} sub={<span className="muted">{streak.data?.longest.from ? `${fmt.date(streak.data.longest.from)} – ${fmt.date(streak.data.longest.to)}` : ""}</span>} />
         </div>
       </Card>
-      <Card title="Devices" className="chart-card">
-        {plat.data ? <ShareBars items={plat.data.map((p) => ({ label: names[p.platform] ?? p.platform, value: p.ms }))} /> : <Skeleton h={120} />}
-      </Card>
+      <HowYouListened range={range} />
+      <Podcasts range={range} />
     </>
+  );
+}
+
+const DEVICES: Record<string, string> = { windows: "Windows", ios: "iPhone / iPad", android: "Android", web: "Web player", speaker: "Speakers", mac: "Mac", tv: "TV", car: "Car", console: "Console", watch: "Watch", linux: "Linux", other: "Other", unknown: "Unknown" };
+const STARTED: Record<ContextShare["type"], string> = { playlist: "Playlists", collection: "Liked Songs", album: "Albums", artist: "Artist pages", other: "Other" };
+
+function countryName(code: string): string {
+  try {
+    return (/^[A-Z]{2}$/.test(code) && code !== "ZZ" && new Intl.DisplayNames(undefined, { type: "region" }).of(code)) || "Unknown";
+  } catch {
+    return "Unknown";
+  }
+}
+
+/** The largest `n` shares, with the rest added up as "Other". */
+function topShares(items: { label: string; value: number }[], n = 7) {
+  if (items.length <= n + 1) return items;
+  return [...items.slice(0, n), { label: `${items.length - n} others`, value: items.slice(n).reduce((s, x) => s + x.value, 0) }];
+}
+
+/** Devices, countries and where plays were started from, in one card. Views with nothing to compare are left out. */
+function HowYouListened({ range }: { range: DateRange }) {
+  const { source } = useData();
+  const fmt = useFmt();
+  const [view, setView] = useState<"devices" | "countries" | "started">("devices");
+  const plat = useQuery(["platforms", range], () => source.stats.platformBreakdown(range));
+  const land = useQuery(["countries", range], () => source.stats.countryBreakdown(range));
+  const ctx = useQuery(["contexts", range], () => source.stats.contextBreakdown(range));
+  const since = useQuery(["contextsSince"], () => source.stats.contextsSince());
+  const options = [
+    { value: "devices" as const, label: "Devices" },
+    ...((land.data?.length ?? 0) > 1 ? [{ value: "countries" as const, label: "Countries" }] : []),
+    ...(ctx.data?.length ? [{ value: "started" as const, label: "Started from" }] : []),
+  ];
+  const v = options.some((o) => o.value === view) ? view : "devices";
+  return (
+    <Card title={options.length > 1 ? "How you listened" : "Devices"} className="chart-card" loading={plat.loading && !!plat.data}
+      action={options.length > 1 && <Segmented size="sm" label="Show" value={v} onChange={setView} options={options} />}>
+      {!plat.data ? <Skeleton h={120} />
+        : v === "countries" ? <ShareBars items={topShares(land.data!.map((c) => ({ label: countryName(c.country), value: c.ms })))} />
+        : v === "started" ? <ShareBars items={ctx.data!.map((c) => ({ label: STARTED[c.type], value: c.ms }))} />
+        : <ShareBars items={plat.data.map((p) => ({ label: DEVICES[p.platform] ?? p.platform, value: p.ms }))} />}
+      {v === "countries" && <p className="chart-note">Where Spotify saw your connection, from your exports.</p>}
+      {v === "started" && since.data && <p className="chart-note">For plays that say where they were started, known since {fmt.date(since.data)}. <a className="link-btn" href={href(["top", "playlists"])}>See your playlists</a></p>}
+    </Card>
+  );
+}
+
+/** Only there when the period has podcasts in it. */
+function Podcasts({ range }: { range: DateRange }) {
+  const { source } = useData();
+  const fmt = useFmt();
+  const q = useQuery(["podcasts", range], () => source.stats.podcasts(range));
+  if (!q.data?.shows.length) return null;
+  const t = fmt.dur(q.data.ms);
+  return (
+    <Card title="Podcasts" className="chart-card wide" loading={q.loading}>
+      <div className="mini-stats ins-mini">
+        <Stat label={t.unit === "hours" ? "Hours" : "Minutes"} value={t.value} title={t.exact} />
+        <Stat label="Episodes" value={fmt.num(q.data.episodes)} />
+        <Stat label="Shows" value={fmt.num(q.data.shows.length)} />
+      </div>
+      <ExpandableList items={q.data.shows} total={q.data.shows.length} render={(s, r) => (
+        <InsightRow rank={r} title={s.name} image={null} sub={`Last played ${fmt.date(s.lastTs)}`} value={fmt.num(s.ms / 60_000)} unit="min" value2={fmt.num(s.episodes)} unit2={s.episodes === 1 ? "episode" : "episodes"} />
+      )} />
+      <p className="chart-note">From your Spotify exports. Podcasts aren't counted in any other Trackr total.</p>
+    </Card>
   );
 }

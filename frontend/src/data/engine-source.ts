@@ -56,6 +56,14 @@ export class EngineStats implements StatsApi {
   skipRate(r: DateRange) { return this.engine.skipRate(r); }
   platformBreakdown(r: DateRange) { return this.engine.platformBreakdown(r); }
   shuffleShare(r: DateRange) { return this.engine.shuffleShare(r); }
+  countryBreakdown(r: DateRange) { return this.engine.countryBreakdown(r); }
+  mostSkipped(r: DateRange, minPlays: number, limit: number) { return this.engine.mostSkipped(r, minPlays, limit); }
+  topPlaylists(r: DateRange, by: RankBy) { return this.engine.topPlaylists(r, by); }
+  playlistDetail(id: string, r: DateRange) { return this.engine.playlistDetail(id, r); }
+  playlistHistory(id: string, g: Granularity, r: DateRange, weekStart: WeekStart) { return this.engine.playlistHistory(id, g, r, { weekStart }); }
+  contextBreakdown(r: DateRange) { return this.engine.contextBreakdown(r); }
+  contextsSince() { return this.engine.contextsSince(); }
+  podcasts(r: DateRange) { return this.engine.podcasts(r); }
   recentPlays(limit: number) { return this.engine.recentPlays(limit); }
   years() { return this.engine.years(); }
   artistHistory(name: string, g: Granularity, r: DateRange, weekStart: WeekStart) { return this.engine.artistHistory(name, g, r, { weekStart }); }

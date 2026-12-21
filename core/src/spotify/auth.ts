@@ -16,7 +16,7 @@
  */
 
 export const SPOTIFY_ACCOUNTS = "https://accounts.spotify.com";
-export const DEFAULT_SCOPES = ["user-read-recently-played", "user-top-read", "user-read-currently-playing"] as const;
+export const DEFAULT_SCOPES = ["user-read-recently-played", "user-top-read", "user-read-currently-playing", "playlist-read-private"] as const;
 
 export interface AuthConfig {
   clientId: string;

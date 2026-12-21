@@ -12,7 +12,7 @@ import type { Bucket, Granularity, RankBy } from "../data/types";
 import { usePeriod } from "./common";
 import { isCurrent } from "./Stats";
 
-function Hero({ image, name, artName, round, kicker, children }: { image: string | null | undefined; name: string; artName?: string; round?: boolean; kicker: string; children?: ReactNode }) {
+export function Hero({ image, name, artName, round, kicker, children }: { image: string | null | undefined; name: string; artName?: string; round?: boolean; kicker: string; children?: ReactNode }) {
   return (
     <div className="hero">
       {image && <div className="hero-bg" style={{ backgroundImage: `url("${image}")` }} aria-hidden="true" />}
@@ -31,7 +31,7 @@ const mergeLink = (q: Record<string, string>) => href(["streams"], { view: "dupe
 
 const PER: Record<Granularity, string> = { day: "Per day", week: "Per week", month: "Per month", year: "Per year" };
 
-function History({ fetch, k, by, range, firstTs, today }: { fetch: (g: Granularity, ws: 0 | 1) => Promise<Bucket[]>; k: unknown[]; by: RankBy; range: { from?: string; to?: string }; firstTs: number | null | undefined; today: string }) {
+export function History({ fetch, k, by, range, firstTs, today }: { fetch: (g: Granularity, ws: 0 | 1) => Promise<Bucket[]>; k: unknown[]; by: RankBy; range: { from?: string; to?: string }; firstTs: number | null | undefined; today: string }) {
   const from = range.from ?? (firstTs ? isoDate(firstTs) : today);
   const to = range.to && range.to < today ? range.to : today;
   const g = autoGranularity(daysBetween(from, to));
@@ -62,7 +62,7 @@ function History({ fetch, k, by, range, firstTs, today }: { fetch: (g: Granulari
   );
 }
 
-function Dates({ first, last }: { first: number | null; last: number | null }) {
+export function Dates({ first, last }: { first: number | null; last: number | null }) {
   const fmt = useFmt();
   return (
     <>

@@ -11,6 +11,7 @@ import type {
   Totals,
 } from "@core/stats/engine";
 import type { PlayRow } from "@core/stats/engine";
+import type { ContextShare, PlaylistDetail, PodcastStats, TopPlaylist } from "@core/stats/extras";
 import type { Insights, Entity, EntityKind } from "@core/stats/insights";
 import type { BulkEditResult, BulkPatch, EditListItem, PlayPatch, UndoToken } from "@core/edits/edits";
 import type { MergeCandidate, MergeKind, MergeListItem, MergeRef, MergeUndoToken } from "@core/edits/merges";
@@ -18,6 +19,8 @@ import type { DuplicateItem, DuplicateReport, DuplicateSuggestion } from "@core/
 
 export type { PlayRow, Insights, Entity, EntityKind, EditListItem, PlayPatch, UndoToken, BulkPatch, BulkEditResult };
 export type { MergeCandidate, MergeKind, MergeListItem, MergeRef, MergeUndoToken, DuplicateItem, DuplicateReport, DuplicateSuggestion };
+
+export type { ContextShare, PlaylistDetail, PodcastStats, TopPlaylist };
 
 export interface PlayFilter {
   range?: DateRange;
@@ -185,6 +188,19 @@ export interface StatsApi {
   skipRate(range: DateRange): Promise<{ plays: number; skips: number; rate: number | null }>;
   platformBreakdown(range: DateRange): Promise<{ platform: string; plays: number; ms: number }[]>;
   shuffleShare(range: DateRange): Promise<number | null>;
+  /** By country Spotify saw the connection from (exports only). */
+  countryBreakdown(range: DateRange): Promise<{ country: string; plays: number; ms: number }[]>;
+  /** Highest share of starts skipped, for tracks started at least `minPlays` times (exports only). */
+  mostSkipped(range: DateRange, minPlays: number, limit: number): Promise<{ trackKey: string; name: string; artistName: string; imageSmall: string | null; plays: number; skips: number; rate: number }[]>;
+  /** Every playlist plays were started from (live plays only), Liked Songs included. */
+  topPlaylists(range: DateRange, by: RankBy): Promise<TopPlaylist[]>;
+  playlistDetail(id: string, range: DateRange): Promise<PlaylistDetail>;
+  playlistHistory(id: string, granularity: Granularity, range: DateRange, weekStart: WeekStart): Promise<Bucket[]>;
+  contextBreakdown(range: DateRange): Promise<ContextShare[]>;
+  /** When Trackr first knew where a play was started from (UTC ms); null if never. */
+  contextsSince(): Promise<number | null>;
+  /** Podcast listening (exports only; never part of music totals). */
+  podcasts(range: DateRange): Promise<PodcastStats>;
   recentPlays(limit: number): Promise<RecentPlay[]>;
   search(q: string): Promise<SearchResult>;
   years(): Promise<number[]>;
