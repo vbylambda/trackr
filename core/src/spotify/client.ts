@@ -165,6 +165,11 @@ export class SpotifyClient {
     return this.get<Artist>(`/artists/${encodeURIComponent(id)}`);
   }
 
+  /** Name and owner only. Private playlists need the playlist-read-private permission. */
+  playlist(id: string): Promise<{ name: string; owner?: { display_name?: string | null } } | null> {
+    return this.get(`/playlists/${encodeURIComponent(id)}`, { fields: "name,owner(display_name)" });
+  }
+
   currentlyPlaying(): Promise<{ is_playing: boolean; progress_ms: number | null; item: Track | null } | null> {
     return this.get("/me/player/currently-playing");
   }

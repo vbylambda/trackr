@@ -29,6 +29,7 @@ import {
   NowPlayingPoller,
   EnrichmentQueue,
   EnrichmentRunner,
+  refreshPlaylistNames,
   dataRevision,
   importExport,
   CloudClient,
@@ -142,6 +143,7 @@ async function boot(): Promise<Backend> {
   // After each sync: show what it brought in, then look up artwork for anything new.
   const afterSync = async () => {
     await announceIfChanged();
+    void refreshPlaylistNames(db, spotify).then((n) => { if (n) void announceIfChanged(); }).catch(console.error);
     void enrichment.kick();
   };
 

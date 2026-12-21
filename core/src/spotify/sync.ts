@@ -5,6 +5,7 @@ import { DEFAULT_DEDUP_TOLERANCE_MS, exportMatchesApi } from "../importer/dedup.
 import { LocalTimeConverter } from "../util/time.js";
 import type { PlayHistory, SpotifyClient, Track } from "./client.js";
 import { trackMetadataStatements } from "./metadata.js";
+import { contextStmts } from "./playlists.js";
 
 export interface SyncResult {
   fetched: number;
@@ -115,6 +116,7 @@ export async function ingestPlayHistory(db: DbAdapter, rawItems: readonly PlayHi
     const ts = Date.parse(item.played_at);
     oldest = Math.min(oldest, ts);
     newest = Math.max(newest, ts);
+    stmts.push(...contextStmts(key, ts, item.context)); // before the play, so it counts as a data change
     playIdx.push(stmts.length);
     stmts.push({
       sql: `INSERT OR IGNORE INTO plays(ts, ts_local, ms_played, ms_estimated, track_key, source)

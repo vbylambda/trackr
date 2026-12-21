@@ -11,6 +11,7 @@ import { Onboarding } from "./pages/Onboarding";
 import type { DataSource } from "./data/types";
 import "@fontsource-variable/inter";
 import "./styles.css";
+import "./extras.css";
 
 // Pages other than Home and Top load on first visit, so start-up parses
 // and keeps in memory only what the first screen needs.
@@ -20,6 +21,7 @@ const Insights = lazy(() => import("./pages/Insights").then((m) => ({ default: m
 const Streams = lazy(() => import("./pages/Streams").then((m) => ({ default: m.Streams })));
 const ArtistPage = lazy(() => import("./pages/Detail").then((m) => ({ default: m.ArtistPage })));
 const TrackPage = lazy(() => import("./pages/Detail").then((m) => ({ default: m.TrackPage })));
+const PlaylistPage = lazy(() => import("./pages/Playlist").then((m) => ({ default: m.PlaylistPage })));
 const AlbumPage = lazy(() => import("./pages/Detail").then((m) => ({ default: m.AlbumPage })));
 
 /**
@@ -86,7 +88,7 @@ function Shell() {
   useEffect(() => { document.querySelector(".main")?.scrollTo({ top: 0 }); window.scrollTo({ top: 0 }); }, [pageKey]);
 
   const tab = route.path[0] ?? settings.defaultTab;
-  const navTab = ["artist", "track", "album"].includes(tab) ? (route.query.get("from") ?? "top") : tab === "streams" ? "settings" : tab;
+  const navTab = ["artist", "track", "album", "playlist"].includes(tab) ? (route.query.get("from") ?? "top") : tab === "streams" ? "settings" : tab;
 
   let page;
   if (hasData === false && tab !== "settings") page = <Onboarding />;
@@ -99,6 +101,7 @@ function Shell() {
     case "artist": page = <ArtistPage key={pageKey} />; break;
     case "track": page = <TrackPage key={pageKey} />; break;
     case "album": page = <AlbumPage key={pageKey} />; break;
+    case "playlist": page = <PlaylistPage key={pageKey} />; break;
     default: page = <Home />;
   }
 

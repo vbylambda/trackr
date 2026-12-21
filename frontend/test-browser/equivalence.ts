@@ -64,6 +64,11 @@ async function calls(s: StatsApi): Promise<[string, unknown][]> {
     await add(`skipRate#${i}`, s.skipRate(r));
     await add(`platforms#${i}`, s.platformBreakdown(r));
     await add(`shuffle#${i}`, s.shuffleShare(r));
+    await add(`countries#${i}`, s.countryBreakdown(r));
+    await add(`mostSkipped#${i}`, s.mostSkipped(r, 10, 50));
+    await add(`podcasts#${i}`, s.podcasts(r));
+    await add(`playlists#${i}`, s.topPlaylists(r, "minutes"));
+    await add(`contexts#${i}`, s.contextBreakdown(r));
   }
   const top = (await s.topArtists({}, "plays", 3)) as { name: string }[];
   const tt = (await s.topTracks({}, "plays", 3)) as { trackKey: string }[];
@@ -80,6 +85,9 @@ async function calls(s: StatsApi): Promise<[string, unknown][]> {
     await add(`albumDetail ${a.name}`, s.albumDetail(a.artistName, a.name, {}));
     await add(`albumHistory ${a.name}`, s.albumHistory(a.artistName, a.name, "month", {}, 1));
   }
+  await add("playlistDetail", s.playlistDetail("liked", {}));
+  await add("playlistHistory", s.playlistHistory("liked", "week", {}, 1));
+  await add("contextsSince", s.contextsSince());
   await add("years", s.years());
   await add("recentPlays", s.recentPlays(30));
   await add("search", s.search("a"));
@@ -93,6 +101,9 @@ async function calls(s: StatsApi): Promise<[string, unknown][]> {
       await add(`ins race ${k}#${i}`, Promise.resolve(ins.race(k, r, "month", "minutes", 10, 1)));
       await add(`ins weeks ${k}#${i}`, Promise.resolve(ins.weeks(k, r, "top", 1)));
       await add(`ins gaps ${k}#${i}`, Promise.resolve(ins.longestGaps(k, r)));
+      await add(`ins latestFinds ${k}#${i}`, Promise.resolve(ins.latestFinds(k, r)));
+      await add(`ins forgotten ${k}#${i}`, Promise.resolve(ins.forgotten(k, "2026-11-30", 90)));
+      await add(`ins itemMilestones ${k}#${i}`, Promise.resolve(ins.itemMilestones(k, "2026-11-30")));
     }
     for (const g of ["day", "week", "month", "year"] as const) await add(`ins topPeriods ${g}#${i}`, Promise.resolve(ins.topPeriods(g, r, "minutes", 1)));
     await add(`ins sessions#${i}`, Promise.resolve(ins.sessions(r, 20)));
@@ -102,6 +113,7 @@ async function calls(s: StatsApi): Promise<[string, unknown][]> {
     await add(`ins topPerMonth#${i}`, Promise.resolve(ins.topArtistPerMonth(r, "plays")));
     await add(`ins points#${i}`, Promise.resolve(ins.points(r)));
   }
+  await add("ins milestones", Promise.resolve(ins.milestones("2026-11-30")));
   await add("ins itemSeries", Promise.resolve(ins.itemSeries("artist", top.map((a) => a.name.toLowerCase()), {}, "week", 1)));
   return out;
 }
