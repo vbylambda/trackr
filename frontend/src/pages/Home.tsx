@@ -42,7 +42,7 @@ export function Home() {
         right={<Segmented size="sm" label="Rank by" value={by} onChange={(v) => set("defaultRank", v)} options={[{ value: "plays", label: "Streams" }, { value: "minutes", label: "Minutes" }]} />} />
       <div className="page home-grid">
         {mods.map(render)}
-        {mods.length === 0 && <Empty title="Every Home module is hidden">Turn some back on in Settings → Layout.</Empty>}
+        {mods.length === 0 && <Empty title="Every Home module is hidden">Turn some back on in <a className="accent" href="#/settings/pages">Settings → Pages</a>.</Empty>}
       </div>
     </>
   );

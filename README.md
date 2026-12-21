@@ -6,7 +6,7 @@
 | `cloud/` | The always-on sync server (Cloudflare Worker + D1). It polls Spotify every 15 minutes even when your devices are off and every device syncs from it. See `cloud/README.md` for the 15-minute free setup. |
 | `desktop/` | The Tauri 2 desktop app: a frameless window that hosts the UI from `frontend/`. Ctrl+Shift+D opens a backend diagnostics screen. |
 | `frontend/` | The UI (React). Also runs on its own as a browser demo with synthetic data: `cd frontend && npm run dev`. |
-| `docs/` | The frontend design brief. |
+| `docs/` | The frontend design brief, and `releasing.md`: how updates are published. |
 
 ## One-time setup on Windows
 
@@ -20,7 +20,7 @@
 
 ```
 npm install      # once, and whenever dependencies change
-npm test         # backend tests (43); the sync server has its own: cd cloud && npm test
+npm test         # backend and release-script tests; the sync server has its own: cd cloud && npm test
 npm run dev      # opens the app with live reload
 npm run build    # builds the installer: desktop/src-tauri/target/release/bundle/nsis/Trackr_<version>_x64-setup.exe
 ```
@@ -33,7 +33,7 @@ Trackr is installed for your user only (`%LOCALAPPDATA%\Trackr`), with Start men
 
 There are two modes.
 
-- **With the sync server (recommended).** Your own free Cloudflare Worker (`cloud/`) polls Spotify every 15 minutes around the clock and holds the master copy of every play it has seen. Each device keeps its own full database (so stats work offline) and pulls new plays, gaps and shared exports from the server every 5 minutes while it's open, and when you press Sync now. An export imported on any device is uploaded once and imported by every other device. Set it up with `cloud/README.md`, then Settings → Sync server.
+- **With the sync server (recommended).** Your own free Cloudflare Worker (`cloud/`) polls Spotify every 15 minutes around the clock and holds the master copy of every play it has seen. Each device keeps its own full database (so stats work offline) and pulls new plays, gaps and shared exports from the server every 5 minutes while it's open, and when you press Sync now. An export imported on any device is uploaded once and imported by every other device. Set it up with `cloud/README.md`, then Settings → Sync and devices.
 - **Direct (fallback).** The desktop app polls Spotify itself every 30 minutes, only while it is open. Spotify only keeps your last 50 plays, so time with the app closed can lose plays; those periods show up as sync gaps, and re-importing a fresh export fills them.
 
 Either way, Spotify's Extended Streaming History export is the complete record; the API only fills in plays newer than your latest export.

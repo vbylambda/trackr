@@ -5,6 +5,9 @@ import { useQuery, useData } from "../state/data";
 import { previousRange, rangeFor, todayIn } from "../lib/period";
 import type { DateRange, RankBy } from "../data/types";
 
+/** Shown when Spotify doesn't give a playlist's name. */
+export const UNNAMED_PLAYLIST = "Unnamed playlist";
+
 export function usePeriod(tab: string, fallback = "4w") {
   const route = useRoute();
   const { settings } = useSettings();

@@ -2,9 +2,10 @@ import { syncSharedMeta, type MetaSyncResult } from "./meta-share.js";
 import type { DbAdapter, Stmt } from "../db/adapter.js";
 import { kvGet } from "../db/schema.js";
 import { importExport, isAudioHistoryFile, stripExportText, type ExportFile, type ImportOptions, type ImportResult } from "../importer/export-importer.js";
-import { ingestPlayHistory } from "../spotify/sync.js";
+import { ingestPlayHistory, keyForApiTrack } from "../spotify/sync.js";
 import { APPLY_EDITS, markEditsUploaded, pendingEditUploads, remoteEditStmts } from "../edits/edits.js";
 import { BUMP_DATA_REV } from "../db/adapter.js";
+import { contextStmts } from "../spotify/playlists.js";
 import { CloudError, type CloudClient, type CloudStatus } from "./client.js";
 
 /**
@@ -28,6 +29,7 @@ const K = {
   have: (sha: string) => `cloud.export.${sha}`,
   failed: (sha: string) => `cloud.export_failed.${sha}`,
   lastPull: "cloud.last_pull_at",
+  contexts: "cloud.contexts_backfilled",
 };
 
 const setKv = (key: string, value: string): Stmt => ({
@@ -86,6 +88,7 @@ export async function pullFromCloud(db: DbAdapter, cloud: CloudClient, opts: Clo
   const now = opts.now ?? Date.now;
   const out: CloudPullResult = { playsFetched: 0, playsInserted: 0, gapsAdded: 0, editsUploaded: 0, editsApplied: 0, editsUnsupported: false, exportsImported: [], exportsFailed: [], importResult: null, status: null };
   const cur = await cursors(db, cloud.url);
+  const fromScratch = cur.plays === 0; // everything arrives below, contexts included
   const pendingExports = new Map<string, { name: string; sha256: string; seq: number; parts: number }>();
   let maxExportSeq = cur.exports;
 
@@ -136,6 +139,13 @@ export async function pullFromCloud(db: DbAdapter, cloud: CloudClient, opts: Clo
     throw e;
   }
 
+  try {
+    await backfillContexts(db, cloud, cur, fromScratch);
+  } catch (e) {
+    if (e instanceof CloudError && e.code === "offline") throw e;
+    console.error("Fetching where earlier plays were started from failed; will retry", e);
+  }
+
   // Artwork other devices already looked up, and ours for them. Never fails the sync.
   try {
     out.meta = await syncSharedMeta(db, cloud, { now });
@@ -170,6 +180,25 @@ export async function pullFromCloud(db: DbAdapter, cloud: CloudClient, opts: Clo
   // Only now advance the export cursor: a crash before this re-imports, which is a no-op.
   await db.transaction([...shas.map((s) => setKv(K.have(s.sha256), String(now()))), setKv(K.exports, String(maxExportSeq))]);
   return out;
+}
+
+/**
+ * Older versions threw away where a play was started from, although the
+ * server always kept it. Once per server, read the plays this device already
+ * has again and store only that. Plays themselves are not touched.
+ */
+async function backfillContexts(db: DbAdapter, cloud: CloudClient, cur: { plays: number; gaps: number; exports: number; edits: number }, haveAll: boolean): Promise<void> {
+  if ((await kvGet(db, K.contexts)) === cloud.url) return;
+  let after = haveAll ? cur.plays : 0;
+  let changed = 0;
+  while (after < cur.plays) {
+    const { plays } = await cloud.changes({ ...cur, plays: after });
+    const stmts = plays.items.filter((i) => i.track && Number.isFinite(Date.parse(i.played_at))).flatMap((i) => contextStmts(keyForApiTrack(i.track), Date.parse(i.played_at), i.context));
+    if (stmts.length) changed += (await db.transaction(stmts)).reduce((n, r) => n + r.changes, 0);
+    if (!plays.more || plays.next <= after) break;
+    after = plays.next;
+  }
+  await db.transaction([setKv(K.contexts, cloud.url), ...(changed ? [BUMP_DATA_REV] : [])]);
 }
 
 async function pushEdits(db: DbAdapter, cloud: CloudClient, out: CloudPullResult): Promise<void> {

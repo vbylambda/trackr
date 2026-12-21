@@ -15,7 +15,7 @@ The browser demo needs no Spotify data. It runs the **real** core migrations,
 importer and stats engine on sql.js (SQLite in WebAssembly), fed about 3 years
 of synthetic export rows. All names and artwork are generated. A fake player
 drives "Now playing" and writes an API-style play each time a track ends, so
-the live-update path is exercised. Settings → Data → "Add play" does the same on demand.
+the live-update path is exercised. Settings → Library → "Add play" does the same on demand.
 
 ## Layout
 

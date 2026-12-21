@@ -41,7 +41,7 @@ The DB adapter is the only part that changes between desktop and phone.
 
 ### 2. Spotify sync
 - Sign-in uses Authorization Code + PKCE with a loopback redirect (`http://127.0.0.1:<port>/callback`). Spotify no longer accepts `localhost`.
-- Scopes: `user-read-recently-played`, `user-top-read`, `user-read-currently-playing`.
+- Scopes: `user-read-recently-played`, `user-top-read`, `user-read-currently-playing`, `playlist-read-private` (names of private playlists).
 - Every 30 minutes, while the app is running (including minimised to tray), fetch recently-played using the `after` cursor.
 - API plays don't include ms_played, so the app estimates it as the track's full duration, as stats.fm does. They're flagged so they can be filtered.
 

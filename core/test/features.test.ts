@@ -100,7 +100,7 @@ test("stats cache invalidates on new data and on settings changes", async () => 
 test("enrichment, sync and import status for the settings screens", async () => {
   const { db, stats } = await seeded();
   const e = await stats.enrichmentStatus();
-  assert.deepEqual(e.tracks, { total: 3, enriched: 0, failed: 0, notOnSpotify: 0, remaining: 3 });
+  assert.deepEqual(e.tracks, { total: 3, enriched: 0, withArtwork: 0, failed: 0, notOnSpotify: 0, remaining: 3 });
   const h = await importHistory(db);
   assert.equal(h.length, 1);
   assert.equal(h[0]!.inserted, 5);

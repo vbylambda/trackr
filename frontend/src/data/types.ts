@@ -11,13 +11,17 @@ import type {
   Totals,
 } from "@core/stats/engine";
 import type { PlayRow } from "@core/stats/engine";
+import type { ContextShare, PlaylistDetail, PodcastStats, TopPlaylist } from "@core/stats/extras";
 import type { Insights, Entity, EntityKind } from "@core/stats/insights";
+import type { ItemAlbum, ItemFacts, ItemRef, ItemYear, NextTrack } from "@core/stats/items";
 import type { BulkEditResult, BulkPatch, EditListItem, PlayPatch, UndoToken } from "@core/edits/edits";
 import type { MergeCandidate, MergeKind, MergeListItem, MergeRef, MergeUndoToken } from "@core/edits/merges";
 import type { DuplicateItem, DuplicateReport, DuplicateSuggestion } from "@core/edits/duplicates";
 
 export type { PlayRow, Insights, Entity, EntityKind, EditListItem, PlayPatch, UndoToken, BulkPatch, BulkEditResult };
 export type { MergeCandidate, MergeKind, MergeListItem, MergeRef, MergeUndoToken, DuplicateItem, DuplicateReport, DuplicateSuggestion };
+
+export type { ContextShare, PlaylistDetail, PodcastStats, TopPlaylist };
 
 export interface PlayFilter {
   range?: DateRange;
@@ -71,6 +75,8 @@ export interface EditsApi {
 
 export type { Bucket, DateRange, Granularity, RankBy, Streaks, StatsSettings, TopAlbum, TopArtist, TopTrack, Totals };
 
+export type { ItemAlbum, ItemFacts, ItemRef, ItemYear, NextTrack };
+
 export type WeekStart = 0 | 1;
 
 export interface NowPlaying {
@@ -106,11 +112,10 @@ export interface ArtistDetail {
   artistId: string | null;
   imageUrl: string | null;
   genres: string[];
-  /** plays, ms and tracks include tracks the artist is only featured on. */
   plays: number;
   ms: number;
   tracks: number;
-  /** The part of plays and ms where the artist is featured, not the main artist. */
+  /** The part of `plays` and `ms` from tracks where this artist is only featured. */
   featuredPlays: number;
   featuredMs: number;
   firstTs: number | null;
@@ -190,6 +195,19 @@ export interface StatsApi {
   skipRate(range: DateRange): Promise<{ plays: number; skips: number; rate: number | null }>;
   platformBreakdown(range: DateRange): Promise<{ platform: string; plays: number; ms: number }[]>;
   shuffleShare(range: DateRange): Promise<number | null>;
+  /** By country Spotify saw the connection from (exports only). */
+  countryBreakdown(range: DateRange): Promise<{ country: string; plays: number; ms: number }[]>;
+  /** Highest share of starts skipped, for tracks started at least `minPlays` times (exports only). */
+  mostSkipped(range: DateRange, minPlays: number, limit: number): Promise<{ trackKey: string; name: string; artistName: string; imageSmall: string | null; plays: number; skips: number; rate: number }[]>;
+  /** Every playlist plays were started from (live plays only), Liked Songs included. */
+  topPlaylists(range: DateRange, by: RankBy): Promise<TopPlaylist[]>;
+  playlistDetail(id: string, range: DateRange): Promise<PlaylistDetail>;
+  playlistHistory(id: string, granularity: Granularity, range: DateRange, weekStart: WeekStart): Promise<Bucket[]>;
+  contextBreakdown(range: DateRange): Promise<ContextShare[]>;
+  /** When Trackr first knew where a play was started from (UTC ms); null if never. */
+  contextsSince(): Promise<number | null>;
+  /** Podcast listening (exports only; never part of music totals). */
+  podcasts(range: DateRange): Promise<PodcastStats>;
   recentPlays(limit: number): Promise<RecentPlay[]>;
   search(q: string): Promise<SearchResult>;
   years(): Promise<number[]>;
@@ -199,6 +217,13 @@ export interface StatsApi {
   trackHistory(trackKey: string, g: Granularity, range: DateRange, weekStart: WeekStart): Promise<Bucket[]>;
   albumDetail(artistName: string, albumName: string, range: DateRange): Promise<AlbumDetail>;
   albumHistory(artistName: string, albumName: string, g: Granularity, range: DateRange, weekStart: WeekStart): Promise<Bucket[]>;
+  /** Rank, share, best day, streaks, listening times, skips and milestones of one item. */
+  itemFacts(ref: ItemRef, range: DateRange): Promise<ItemFacts>;
+  /** Streams, minutes and rank per calendar year, always over all time. */
+  itemYears(ref: ItemRef): Promise<ItemYear[]>;
+  /** Tracks most often played straight after this one. */
+  playedNext(trackKey: string, range: DateRange, limit: number): Promise<{ repeats: number; next: NextTrack[] }>;
+  artistAlbums(name: string, range: DateRange, limit: number): Promise<ItemAlbum[]>;
   /** Gaps, streaks, sessions, monthly rankings and chart series (one in-memory pass per data change). */
   insights(): Promise<Insights>;
   /** Raw plays for the stream editor, newest first. */
@@ -211,7 +236,7 @@ export interface StatsApi {
 
 export interface DataSource {
   readonly kind: "demo" | "tauri" | "web";
-  /** Shown in Settings → Data, e.g. "Demo library (synthetic)". */
+  /** Shown in Settings → App, e.g. "Demo library (synthetic)". */
   readonly label: string;
   stats: StatsApi;
   getStatsSettings(): StatsSettings;
@@ -300,7 +325,7 @@ export interface PairedDevice {
 /** Where the web app lives; pairing QR codes open it. */
 export const WEB_APP_URL = "https://vbylambda.github.io/trackr/";
 
-/** What Settings → Sync server shows. */
+/** What Settings → Sync and devices shows. */
 export interface CloudInfo {
   connected: boolean;
   url: string | null;

@@ -2,7 +2,9 @@ import type { DbAdapter, SqlValue } from "../db/adapter.js";
 import { APP_TIME_ZONE, LocalTimeConverter, localDateMs, localDateString } from "../util/time.js";
 import { ARTIST_CREDITS, artistMatch } from "./credits.js";
 import type { Insights } from "./insights.js";
+import type { ItemAlbum, ItemFacts, ItemRef, ItemYear, NextTrack } from "./items.js";
 import { readEnrichmentState } from "../spotify/enrichment.js";
+import * as extras from "./extras.js";
 
 export { artistMatch };
 
@@ -103,14 +105,14 @@ export interface Streaks {
 }
 
 /** Expression giving the album grouping key (name-based so export and API rows agree). */
-const ALBUM_KEY = "lower(t.artist_name) || '|' || lower(coalesce(t.album_name, ''))";
+export const ALBUM_KEY = "lower(t.artist_name) || '|' || lower(coalesce(t.album_name, ''))";
 
 /**
  * The track a row counts as. A track merged into another (edits/merges.ts)
  * has canon_key set; its name, artist and album already match the kept
  * track, so only per-track grouping needs this.
  */
-const CANON = "coalesce(t.canon_key, t.track_key)";
+export const CANON = "coalesce(t.canon_key, t.track_key)";
 
 /**
  * `p.track_key IN (...)`: every track that counts as the same track as the
@@ -133,7 +135,7 @@ export interface PlayFilter {
   edited?: boolean;
 }
 
-const sameTrack = () => `p.track_key IN (
+export const sameTrack = () => `p.track_key IN (
   SELECT track_key FROM tracks WHERE track_key = (SELECT coalesce(canon_key, track_key) FROM tracks WHERE track_key = ?)
   UNION ALL SELECT track_key FROM tracks WHERE canon_key = (SELECT coalesce(canon_key, track_key) FROM tracks WHERE track_key = ?))`;
 
@@ -145,6 +147,8 @@ const sameTrack = () => `p.track_key IN (
 const CACHED = [
   "totals", "topTracks", "topArtists", "topAlbums", "timeline", "listeningClock", "weekdayHourGrid",
   "discoveryCounts", "monthOfYear", "periodSummary", "dayOfWeek", "albumDetail", "artistDetail", "trackDetail",
+  "topPlaylists", "playlistDetail", "contextBreakdown", "mostSkipped", "podcasts",
+  "itemFacts", "itemYears", "playedNext", "artistAlbums",
 ] as const;
 
 export class StatsEngine {
@@ -592,6 +596,35 @@ export class StatsEngine {
     return { ...track, ...summary!, skipRate: skips.rate };
   }
 
+  // ---------------------------------------------------------------- one item in depth (see items.ts)
+
+  /** Rank, share, best day, streaks, hours, weekdays, skips and milestones of one artist, track or album. */
+  async itemFacts(ref: ItemRef, range: DateRange = {}, nowUtcMs = Date.now()): Promise<ItemFacts> {
+    const [m, totals] = await Promise.all([import("./items.js"), this.totals(range)]);
+    const f = { range: this.filter(range), all: this.filter({}), anyLength: this.filter(range, { minMs: false }) };
+    return m.itemFacts(this.db, ref, f, range, totals, this.localDay(nowUtcMs));
+  }
+
+  /** Streams, minutes and rank per calendar year, from the item's first year to this one. */
+  async itemYears(ref: ItemRef, nowUtcMs = Date.now()): Promise<ItemYear[]> {
+    const m = await import("./items.js");
+    return m.itemYears(this.db, ref, (r) => this.filter(r), new Date(this.localDay(nowUtcMs) * 86_400_000).getUTCFullYear());
+  }
+
+  /** Tracks most often played straight after this one. */
+  async playedNext(trackKey: string, range: DateRange = {}, limit = 5): Promise<{ repeats: number; next: NextTrack[] }> {
+    return (await import("./items.js")).playedNext(this.db, trackKey, this.filter(range), this.settings.minPlayMs, limit);
+  }
+
+  async artistAlbums(artistName: string, range: DateRange = {}, limit = 20): Promise<ItemAlbum[]> {
+    return (await import("./items.js")).artistAlbums(this.db, artistName, this.filter(range), limit);
+  }
+
+  /** Local day number (days since 1970-01-01). */
+  private localDay(utcMs: number): number {
+    return Math.floor(new LocalTimeConverter(this.settings.timeZone).toLocal(utcMs) / 86_400_000);
+  }
+
   // ---------------------------------------------------------------- behaviour
 
   /**
@@ -613,8 +646,8 @@ export class StatsEngine {
   /** Most-skipped tracks (with at least `minPlays` starts) in the range. */
   async mostSkipped(range: DateRange = {}, minPlays = 5, limit = 20) {
     const f = this.filter(range, { minMs: false });
-    return this.db.select<{ trackKey: string; name: string; artistName: string; plays: number; skips: number; rate: number }>(
-      `SELECT x.trackKey, t.name, t.artist_name AS artistName, x.plays, x.skips, x.rate
+    return this.db.select<{ trackKey: string; name: string; artistName: string; imageSmall: string | null; plays: number; skips: number; rate: number }>(
+      `SELECT x.trackKey, t.name, t.artist_name AS artistName, al.image_small AS imageSmall, x.plays, x.skips, x.rate
          FROM (SELECT ${CANON} AS trackKey, COUNT(*) AS plays,
                       SUM(CASE WHEN p.skipped = 1 OR p.reason_end = 'fwdbtn' THEN 1 ELSE 0 END) AS skips,
                       1.0 * SUM(CASE WHEN p.skipped = 1 OR p.reason_end = 'fwdbtn' THEN 1 ELSE 0 END) / COUNT(*) AS rate
@@ -623,6 +656,7 @@ export class StatsEngine {
                 GROUP BY ${CANON} HAVING COUNT(*) >= ?
                 ORDER BY rate DESC, plays DESC LIMIT ?) x
          JOIN tracks t ON t.track_key = x.trackKey
+         LEFT JOIN albums al ON al.album_id = t.album_id
         ORDER BY x.rate DESC, x.plays DESC`,
       [...f.params, minPlays, limit],
     );
@@ -849,9 +883,10 @@ export class StatsEngine {
 
   /** How far artwork/metadata enrichment has got. */
   async enrichmentStatus() {
-    const [t] = await this.db.select<{ total: number; enriched: number; failed: number; local: number }>(
+    const [t] = await this.db.select<{ total: number; enriched: number; art: number; failed: number; local: number }>(
       `SELECT COUNT(*) AS total,
               coalesce(SUM(enriched_at IS NOT NULL), 0) AS enriched,
+              coalesce(SUM(album_id IS NOT NULL AND spotify_id IS NOT NULL), 0) AS art,
               coalesce(SUM(enriched_at IS NULL AND spotify_id IS NOT NULL AND enrich_attempts >= 3), 0) AS failed,
               coalesce(SUM(spotify_id IS NULL), 0) AS local
          FROM tracks`,
@@ -861,7 +896,7 @@ export class StatsEngine {
     );
     const st = await readEnrichmentState(this.db);
     return {
-      tracks: { total: t!.total, enriched: t!.enriched, failed: t!.failed, notOnSpotify: t!.local, remaining: t!.total - t!.enriched - t!.failed - t!.local },
+      tracks: { total: t!.total, enriched: t!.enriched, withArtwork: t!.art, failed: t!.failed, notOnSpotify: t!.local, remaining: t!.total - t!.enriched - t!.failed - t!.local },
       artists: { total: a!.total, enriched: a!.enriched, remaining: a!.total - a!.enriched },
       /** Set while Spotify has asked for a wait (ms since epoch). */
       pausedUntil: st.holdUntil > Date.now() ? st.holdUntil : null,
@@ -876,13 +911,24 @@ export class StatsEngine {
     );
     return rows.map((r) => Number(r.y));
   }
+
+  // ---------------------------------------------------------------- playlists and podcasts (extras.ts)
+
+  topPlaylists(range: DateRange = {}, by: RankBy = "plays") { return extras.topPlaylists(this.db, this.filter(range), range, by); }
+  playlistDetail(id: string, range: DateRange = {}) { return extras.playlistDetail(this.db, this.filter(range), range, id); }
+  playlistHistory(id: string, granularity: Granularity = "month", range: DateRange = {}, opts: { weekStart?: 0 | 1 } = {}) {
+    return extras.playlistHistory(this.db, this.filter(range), range, id, (from) => bucketed(granularity, opts.weekStart ?? 1, from));
+  }
+  contextBreakdown(range: DateRange = {}) { return extras.contextBreakdown(this.db, this.filter(range), range); }
+  contextsSince() { return extras.contextsSince(this.db); }
+  podcasts(range: DateRange = {}) { return extras.podcastStats(this.db, range, this.settings.minPlayMs); }
 }
 
 /**
  * Weekday of a play, 0 = Sunday like SQLite's %w, by integer maths
  * (1970-01-01 was a Thursday). ts_local is never negative.
  */
-const WEEKDAY = "(p.ts_local / 86400000 + 4) % 7";
+export const WEEKDAY = "(p.ts_local / 86400000 + 4) % 7";
 
 /**
  * Buckets plays per day/week/month/year. Plays are first summed per local

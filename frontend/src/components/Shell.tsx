@@ -7,6 +7,8 @@ import { useData, useQuery } from "../state/data";
 import { PRESETS, periodLabel, todayIn, addDays } from "../lib/period";
 import type { RankBy, SearchResult } from "../data/types";
 
+export type CompareKind = "artists" | "tracks" | "albums" | "periods";
+
 const NAV = [
   { id: "home", label: "Home", icon: "home" },
   { id: "top", label: "Top", icon: "top" },
@@ -61,6 +63,15 @@ export function TabBar({ active }: { active: string }) {
   );
 }
 
+/** Opens the comparison page; sits in the header of the pages it makes sense from. */
+export function CompareLink({ kind, period }: { kind: CompareKind; period?: string }) {
+  return (
+    <a className="btn sm compare-link" href={href(["compare", kind], { p: period })} title={`Compare two ${kind}`}>
+      <Icon name="compare" size={15} /> Compare
+    </a>
+  );
+}
+
 /** Sticky glass header: title, period selector and Streams/Minutes toggle. */
 export function Header({ title, sub, back, period, by, showControls = true, right }: {
   title: ReactNode;
@@ -86,9 +97,9 @@ export function Header({ title, sub, back, period, by, showControls = true, righ
         </div>
         {right}
       </div>
-      {showControls && period !== undefined && by !== undefined && (
+      {showControls && by !== undefined && (
         <div className="topbar-ctl">
-          <PeriodPicker value={period} onChange={(p) => setQuery({ p })} />
+          {period !== undefined && <PeriodPicker value={period} onChange={(p) => setQuery({ p })} />}
           <Segmented size="sm" label="Rank by" value={by} onChange={(v) => setQuery({ by: v })}
             options={[{ value: "plays", label: "Streams" }, { value: "minutes", label: "Minutes" }]} />
         </div>

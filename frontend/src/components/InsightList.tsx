@@ -1,3 +1,4 @@
+import { href as routeHref } from "../state/router";
 import { useEffect, useState, type ReactNode } from "react";
 import { Art, Empty, SkeletonRows } from "./ui";
 import { Icon } from "./Icon";
@@ -56,9 +57,9 @@ export function ExpandableList<T>({ items, total, render, empty, step = 20, load
   );
 }
 
-/** One row: rank, artwork, name/sub, a primary value and an optional secondary one. */
+/** One row: rank (left out for lists in date order), artwork, name/sub, a primary value and an optional secondary one. */
 export function InsightRow({ rank, entity, title, sub, image, round, href, value, unit, value2, unit2, period }: {
-  rank: number;
+  rank?: number;
   entity?: Entity | null;
   title?: ReactNode;
   sub?: ReactNode;
@@ -75,7 +76,7 @@ export function InsightRow({ rank, entity, title, sub, image, round, href, value
   const link = href ?? (entity ? entityLink(entity, period) : undefined);
   const inner = (
     <>
-      <span className={`rank-n ${rank <= 3 ? "podium" : ""}`}>{rank}</span>
+      {rank !== undefined && <span className={`rank-n ${rank <= 3 ? "podium" : ""}`}>{rank}</span>}
       {(entity || image !== undefined) && <Art src={image !== undefined ? image : entity?.image} name={typeof name === "string" ? name : entity?.name ?? "?"} size={36} round={round ?? entity?.kind === "artist"} />}
       <span className="rank-t">
         <span className="rank-name">{name}</span>
@@ -95,7 +96,7 @@ export function NotableNote({ kind, min }: { kind: "artist" | "track" | "album";
   if (min <= 1) return null;
   return (
     <p className="chart-note">
-      Only {kind}s with {min.toLocaleString()}+ streams in this period, so one-offs don't crowd the list. <a className="link-btn" href="#/settings?s=insights">Change</a>
+      Only {kind}s with {min.toLocaleString()}+ streams in this period, so one-offs don't crowd the list. <a className="link-btn" href={routeHref(["settings", "insights"], { at: `notable${kind[0].toUpperCase()}${kind.slice(1)}` })}>Change</a>
     </p>
   );
 }

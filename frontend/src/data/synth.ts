@@ -277,3 +277,19 @@ export function addDemoDuplicates(rows: ExtendedHistoryRow[], lib: SynthArtist[]
     }
   }
 }
+
+/** A few podcast episodes over the last year, in the export's shape. */
+export function demoPodcasts(endMs: number): ExtendedHistoryRow[] {
+  const r = rng(21);
+  const shows = ["The Long Signal", "Kitchen Table Science", "Half Time", "Night Desk"];
+  return Array.from({ length: 70 }, (_, i) => {
+    const show = shows[Math.floor(r() * r() * shows.length)];
+    return {
+      ts: new Date(endMs - Math.floor(r() * 365 * 86_400_000)).toISOString().replace(/\.\d{3}Z$/, "Z"),
+      platform: "iOS 18.2 (iPhone16,1)", ms_played: Math.round((12 + r() * 40) * 60_000), conn_country: "GB",
+      master_metadata_track_name: null, master_metadata_album_artist_name: null, master_metadata_album_album_name: null, spotify_track_uri: null,
+      episode_name: `Episode ${i + 1}`, episode_show_name: show, spotify_episode_uri: `spotify:episode:demo${i}`,
+      reason_start: "clickrow", reason_end: "trackdone", shuffle: false, skipped: null, offline: false, incognito_mode: false,
+    };
+  });
+}

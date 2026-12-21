@@ -98,6 +98,9 @@ test("featured artists: their total includes featured plays, shown separately; o
   const ins = await e.insights();
   assert.deepEqual(ins.tracksPerArtist().items.map((x) => [x.entity.name, x.tracks, x.plays]).sort(), [["Artist One", 2, 3], ["Artist Two", 2, 2]]);
   assert.equal(ins.playStreaks("artist").items.find((x) => x.entity.name === "Artist Two")!.length, 2);
+  // So do milestones and forgotten favourites.
+  const lost = ins.forgotten("artist", "2025-06-01", 180, { artist: 1, track: 1, album: 1 }).items.find((x) => x.entity.name === "Artist Two")!;
+  assert.deepEqual([lost.plays, lost.bestYearPlays], [2, 2]);
   // Shares are by main artist, so they still add up to one.
   assert.equal(ins.diversity({}, "year")[0]!.topShare, 0.75);
 });

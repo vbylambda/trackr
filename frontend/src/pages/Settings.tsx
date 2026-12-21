@@ -1,13 +1,15 @@
 import qrcode from "qrcode-generator";
 import { WEB_APP_URL, type EnrichmentStatus } from "../data/types";
-import { useState, type ReactNode, useRef } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Header } from "../components/Shell";
-import { Card, Segmented, Toggle } from "../components/ui";
+import { Card, Empty, Segmented, Toggle } from "../components/ui";
 import { Icon } from "../components/Icon";
-import { useSettings, DEFAULTS, type Settings as S, type HomeModule, type StatsChart, GROUPS } from "../state/settings";
+import { useSettings, DEFAULTS, type Settings as S, type HomeModule, type StatsChart } from "../state/settings";
 import { useData, useQuery } from "../state/data";
 import { useFmt } from "../lib/format";
 import { parseHex } from "../lib/color";
+import { useMedia } from "../lib/hooks";
+import { href, useRoute } from "../state/router";
 
 const PRESETS = [
   { name: "Green", hex: "#1ed760" },
@@ -23,21 +25,36 @@ const PRESETS = [
 const HOME_NAMES: Record<HomeModule, string> = { nowPlaying: "Now playing", minutes: "Minutes", topArtists: "Top artists", topTracks: "Top tracks", recent: "Recently played", streaks: "Streaks", daily: "Daily chart" };
 const CHART_NAMES: Record<StatsChart, string> = { overTime: "Over time", clock: "Listening clock", weekday: "Day of week", heatmap: "Weekday × hour", byMonth: "By month", monthOfYear: "Month of year", byYear: "By year", calendar: "Calendar", extras: "More (discoveries, skips, devices)" };
 
+type Key = keyof S;
+
 interface Row {
   label: string;
   desc?: ReactNode;
-  adv?: boolean;
-  keys?: string;
+  /** Extra words the search box matches. */
+  find?: string;
+  /** Settings this row controls. They decide the "changed" mark and what a reset covers. */
+  keys?: Key[];
+  /** Control goes under the label, full width. */
   full?: boolean;
+  /** Left out by the source or device (for example Windows-only options). */
+  hidden?: boolean;
   render: () => ReactNode;
 }
-interface Group {
-  id: keyof typeof GROUPS | "data" | "system" | "cloud";
+interface CardDef {
   title: string;
-  icon: string;
   note?: ReactNode;
   rows: Row[];
 }
+interface Section {
+  id: string;
+  title: string;
+  icon: string;
+  /** One line under the title, also shown in the phone list. */
+  about: string;
+  cards: CardDef[];
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * "1,017 of 10,629 tracks and 129 of 402 artists so far. Spotify asked Trackr
@@ -57,213 +74,421 @@ function artworkStatus(e: EnrichmentStatus, fmt: ReturnType<typeof useFmt>, time
   return out;
 }
 
+/**
+ * Settings, one section at a time: #/settings/<section>. Wide windows show the
+ * section list beside the open section; narrow ones show the list first and
+ * each section as its own screen. `?at=<setting>` scrolls to one row.
+ *
+ * To add a setting, put a Row in the card it belongs to and name the setting
+ * in `keys`; search, the changed mark and resets then work by themselves.
+ */
 export function SettingsPage() {
-  const ctx = useSettings();
-  const { settings: s, set, resetGroup, accent } = ctx;
+  const { settings: s, set, patch, accent } = useSettings();
   const { source } = useData();
   const fmt = useFmt();
+  const route = useRoute();
+  const wide = useMedia("(min-width: 860px)");
   const [q, setQ] = useState("");
-  const [adv, setAdv] = useState<Record<string, boolean>>({});
-  const [hexDraft, setHexDraft] = useState(s.accent);
+  const [undo, setUndo] = useState<{ msg: string; before: Partial<S> } | null>(null);
   const enrich = useQuery(["enrich"], async () => (source.enrichmentStatus ? source.enrichmentStatus() : null));
   const gaps = useQuery(["gaps"], async () => (source.syncGaps ? source.syncGaps() : []));
-  const countingChanged = s.minPlaySec !== DEFAULTS.minPlaySec || s.includeEstimated !== DEFAULTS.includeEstimated || s.includeIncognito !== DEFAULTS.includeIncognito;
+  /** The desktop app only talks to Spotify itself when no sync server is connected. */
+  const direct = source.kind === "tauri" && !source.cloud?.settings;
 
-  const seg = <K extends keyof S>(k: K, opts: { value: S[K] & (string | number); label: string }[]) => () => (
-    <Segmented size="sm" value={s[k] as S[K] & (string | number)} onChange={(v) => set(k, v as S[K])} options={opts} />
-  );
-  const tog = (k: keyof S) => () => <Toggle checked={!!s[k]} onChange={(v) => set(k, v as never)} />;
-  const slider = (k: keyof S, min: number, max: number, step: number, unit: string) => () => (
-    <div className="slider">
-      <input type="range" min={min} max={max} step={step} value={s[k] as number} onChange={(e) => set(k, Number(e.target.value) as never)} aria-label={String(k)} />
-      <span className="num">{s[k] as number}{unit}</span>
-    </div>
-  );
+  useEffect(() => {
+    if (!undo) return;
+    const t = setTimeout(() => setUndo(null), 10_000);
+    return () => clearTimeout(t);
+  }, [undo]);
 
-  const groups: Group[] = [
+  const seg = <K extends Key>(k: K, opts: { value: S[K] & (string | number); label: string }[]) => ({
+    keys: [k] as Key[],
+    render: () => <Segmented size="sm" value={s[k] as S[K] & (string | number)} onChange={(v) => set(k, v as S[K])} options={opts} />,
+  });
+  const tog = (k: Key, label: string) => ({ label, keys: [k], render: () => <Toggle label={label} checked={!!s[k]} onChange={(v) => set(k, v as never)} /> });
+  const slider = (k: Key, label: string, min: number, max: number, step: number, unit: string) => ({
+    label, keys: [k],
+    render: () => <Slider label={label} value={s[k] as number} min={min} max={max} step={step} unit={unit} onChange={(v) => set(k, v as never)} />,
+  });
+
+  const all: Section[] = [
     {
-      id: "appearance", title: "Appearance", icon: "sparkle",
-      rows: [
+      id: "appearance", title: "Appearance", icon: "sparkle", about: "Colour, background, text size and motion",
+      cards: [
         {
-          label: "Accent colour", keys: "color colour hex theme", full: true,
-          desc: accent.adjusted ? <span className="warn">This colour is dark against cards ({accent.contrastOnCard.toFixed(1)}:1). Text and thin lines use a lighter version ({accent.accentText}) so they stay readable.</span> : "Drives tabs, toggles, chart lines, ranks and focus rings.",
-          render: () => (
-            <div className="accent-pick">
-              <div className="swatches">
-                {PRESETS.map((p) => (
-                  <button key={p.hex} className={`swatch ${s.accent.toLowerCase() === p.hex ? "on" : ""}`} style={{ background: p.hex }} title={p.name} aria-label={p.name}
-                    onClick={() => { set("accent", p.hex); setHexDraft(p.hex); }}>
-                    {s.accent.toLowerCase() === p.hex && <Icon name="check" size={14} />}
-                  </button>
-                ))}
-              </div>
-              <div className="hex">
-                <label className="hex-eye" title="Pick any colour">
-                  <input type="color" value={s.accent} onChange={(e) => { set("accent", e.target.value); setHexDraft(e.target.value); }} aria-label="Colour picker" />
-                  <span style={{ background: s.accent }} />
-                </label>
-                <input className={`input ${parseHex(hexDraft) ? "" : "bad"}`} value={hexDraft} spellCheck={false} maxLength={7} aria-label="Hex colour"
-                  onChange={(e) => { setHexDraft(e.target.value); const v = e.target.value.startsWith("#") ? e.target.value : "#" + e.target.value; if (parseHex(v) && v.length === 7) set("accent", v.toLowerCase()); }} />
-                <div className="ramp" aria-hidden="true">{accent.ramp.map((c) => <i key={c} style={{ background: c }} />)}</div>
-              </div>
-            </div>
-          ),
-        },
-        { label: "Glass", desc: "Blur on navigation, the header, now playing and popovers. Data cards always stay opaque.", keys: "acrylic blur transparency mica", render: seg("glass", [{ value: "off", label: "Off" }, { value: "subtle", label: "Subtle" }, { value: "full", label: "Full" }]) },
-        { label: "Background", desc: s.background === "mica" ? "Mica needs the desktop app's window effect; in a browser it falls back to Ambient." : "What sits behind the app.", keys: "mica wallpaper", render: seg("background", [{ value: "solid", label: "Solid" }, { value: "ambient", label: "Ambient" }, { value: "mica", label: "Mica" }, { value: "cover", label: "Cover art" }]) },
-        { label: "Density", keys: "compact spacing", render: seg("density", [{ value: "comfortable", label: "Comfortable" }, { value: "compact", label: "Compact" }]) },
-        { label: "Duration unit", desc: "Auto shows hours above 6,000 minutes.", keys: "minutes hours", render: seg("durationUnit", [{ value: "auto", label: "Auto" }, { value: "minutes", label: "Minutes" }, { value: "hours", label: "Hours" }]) },
-        { label: "Accent from album art", desc: "Takes the accent from the now-playing cover. Off keeps one consistent colour.", adv: true, render: tog("accentFromArt") },
-        { label: "Corner radius", adv: true, keys: "rounded", render: slider("radius", 4, 20, 1, " px") },
-        { label: "Text size", adv: true, keys: "font scale", render: slider("fontScale", 90, 115, 5, "%") },
-        { label: "Motion", desc: "System follows your OS “reduce motion” setting.", adv: true, keys: "animation reduce", render: seg("motion", [{ value: "system", label: "System" }, { value: "reduce", label: "Reduced" }, { value: "full", label: "Full" }]) },
-        { label: "Number format", desc: `Example: ${fmt.num(1234567)}`, adv: true, keys: "thousands separator", render: seg("numberFormat", [{ value: "locale", label: "System" }, { value: "comma", label: "1,234" }, { value: "space", label: "1 234" }, { value: "plain", label: "1234" }]) },
-      ],
-    },
-    {
-      id: "layout", title: "Layout", icon: "grid",
-      rows: [
-        { label: "Home modules", desc: "Drag or use the arrows to reorder. The eye shows or hides a module.", keys: "reorder hide", full: true, render: () => <Reorder list={s.homeModules} names={HOME_NAMES} onChange={(l) => set("homeModules", l)} /> },
-        { label: "Default ranking", keys: "streams minutes sort", render: seg("defaultRank", [{ value: "plays", label: "Streams" }, { value: "minutes", label: "Minutes" }]) },
-        { label: "Top list length on Home", render: seg("homeListLength", [{ value: 5, label: "5" }, { value: 10, label: "10" }]) },
-        { label: "Top page view", render: seg("topView", [{ value: "list", label: "List" }, { value: "grid", label: "Grid" }]) },
-        { label: "Open on launch", keys: "default tab start", render: seg("defaultTab", [{ value: "home", label: "Home" }, { value: "top", label: "Top" }, { value: "stats", label: "Stats" }]) },
-        { label: "Stats charts", desc: "Charts are also hidden automatically when they'd show a single bar.", full: true, adv: true, render: () => <Reorder list={s.statsCharts} names={CHART_NAMES} onChange={(l) => set("statsCharts", l)} /> },
-        { label: "Home period", adv: true, render: seg("homePeriod", [{ value: "4w", label: "4 weeks" }, { value: "6m", label: "6 months" }, { value: "1y", label: "1 year" }]) },
-        { label: "Podium for top 3", adv: true, render: tog("podium") },
-        { label: "Share bars behind rows", desc: "A faint bar showing each row's size relative to #1.", adv: true, render: tog("showShareBars") },
-        { label: "Rank-change arrows", desc: "Compares with the previous equal-length period. Hidden on All time.", adv: true, render: tog("showRankChange") },
-        { label: "Collapsed sidebar", adv: true, render: tog("sidebarCollapsed") },
-      ],
-    },
-    {
-      id: "counting", title: "What counts as a stream", icon: "music",
-      note: countingChanged ? <><Icon name="info" size={15} /> These settings change every number in the app.</> : "These settings change every number in the app.",
-      rows: [
-        { label: "Minimum play length", desc: "Plays shorter than this don't count. Spotify's own threshold is 30 s.", keys: "threshold seconds", render: slider("minPlaySec", 0, 60, 5, " s") },
-        { label: "Include estimated plays", desc: "Spotify doesn't say how long live plays lasted. Trackr uses the track's length, or the time since your previous play if that is shorter, until your next export import.", keys: "api", render: tog("includeEstimated") },
-        { label: "Include private sessions", keys: "incognito", render: tog("includeIncognito") },
-      ],
-    },
-    {
-      id: "insights", title: "Insights", icon: "bulb",
-      note: "Tune the Insights tab and the charts on Top and Stats.",
-      rows: [
-        { label: "List length", desc: "Rows shown in each Insights list before “Show more”.", keys: "top 5 expand rows", render: seg("insightListLength", [{ value: 3, label: "3" }, { value: 5, label: "5" }, { value: 10, label: "10" }]) },
-        { label: "Notable artist", desc: "Minimum streams in the period for an artist to appear in gap, average and date lists.", keys: "threshold notability minimum", render: slider("notableArtist", 1, 200, 1, " streams") },
-        { label: "Notable track", keys: "threshold notability minimum", render: slider("notableTrack", 1, 100, 1, " streams") },
-        { label: "Notable album", keys: "threshold notability minimum", render: slider("notableAlbum", 1, 200, 1, " streams") },
-        { label: "Session break", desc: "Silence that ends a listening session.", keys: "session gap", render: slider("sessionGapMin", 5, 120, 5, " min") },
-        { label: "Cumulative chart on Top", desc: "How many of the top items get a line.", keys: "lines", render: seg("cumulativeTopN", [{ value: 3, label: "3" }, { value: 5, label: "5" }, { value: 8, label: "8" }]) },
-        { label: "Ask before deleting one stream", desc: "Deleting several always asks. Every delete can be undone.", keys: "confirm edit streams", render: tog("confirmSingleDelete") },
-        { label: "On this day looks ahead", adv: true, desc: "When nothing has an anniversary today, show the next ones within this many days.", keys: "anniversary", render: slider("anniversaryWindowDays", 0, 60, 1, " days") },
-        { label: "Unusual-artist minimum", adv: true, desc: "Average streams per month an artist needs for the z-score chart.", keys: "z score statistically unlikely", render: slider("zMinAvg", 0.5, 10, 0.5, "/month") },
-        { label: "Bar chart race size", adv: true, keys: "race", render: seg("raceTopN", [{ value: 5, label: "5" }, { value: 10, label: "10" }, { value: 15, label: "15" }]) },
-        { label: "Bar chart race pace", adv: true, desc: "Time per month at 1× speed.", keys: "race speed", render: slider("raceFrameMs", 200, 2000, 100, " ms") },
-      ],
-    },
-    {
-      id: "time", title: "Time", icon: "clock",
-      rows: [
-        { label: "Week starts on", render: seg("weekStart", [{ value: 1, label: "Monday" }, { value: 0, label: "Sunday" }]) },
-        { label: "Clock", render: seg("clock", [{ value: "24", label: "24-hour" }, { value: "12", label: "12-hour" }]) },
-        { label: "Average per day uses", desc: "Calendar days means a week off lowers your average.", keys: "average mean", render: seg("avgBasis", [{ value: "calendar", label: "All days" }, { value: "active", label: "Listening days" }]) },
-        { label: "Time zone", desc: "Trackr always uses UK time, switching to BST and back automatically, so every device shows the same days and hours.", keys: "timezone tz bst gmt", render: () => <span className="pill">UK time</span> },
-      ],
-    },
-    {
-      id: "data", title: "Data", icon: "upload",
-      rows: [
-        { label: "Source", desc: source.label, render: () => <span className={`pill ${source.kind === "demo" ? "warn" : ""}`}>{source.kind === "demo" ? "Demo" : "Your library"}</span> },
-        {
-          label: source.kind === "web" ? "Import Spotify export" : "Import export folder",
-          desc: source.kind === "web" ? "The zip from Spotify's “Extended streaming history” email, or the JSON files in it. Re-importing is safe; duplicates are skipped." : "Your Spotify “Extended streaming history” folder. Re-importing is safe; duplicates are skipped.",
-          keys: "import json zip",
-          render: () => source.importExport ? <button className="btn" onClick={() => source.importExport!()}>{source.kind === "web" ? "Choose file…" : "Choose folder…"}</button> : <span className="muted small">Desktop app only</span>,
-        },
-        ...(source.device ? [{ label: "This device", keys: "storage diagnostics download erase reset browser", full: true, render: () => <DevicePanel /> }] : []),
-        {
-          label: "Edit library", desc: "Fix the track, time or length of a stream, delete streams (for example when someone else used your account), and merge duplicate tracks, albums and artists. Every change can be undone.", keys: "delete remove fix edit plays history merge duplicates remaster deluxe",
-          render: () => source.edits ? <a className="btn" href="#/streams">Open editor</a> : <span className="muted small">Not available</span>,
+          title: "Colour",
+          rows: [
+            {
+              label: "Accent colour", keys: ["accent"], find: "color hex theme", full: true,
+              desc: accent.adjusted ? <span className="warn">This colour is dark against cards ({accent.contrastOnCard.toFixed(1)}:1). Text and thin lines use a lighter version ({accent.accentText}) so they stay readable.</span> : undefined,
+              render: () => <AccentPicker />,
+            },
+            { ...tog("accentFromArt", "Match the album art"), desc: "Takes the accent from whatever is playing.", find: "accent cover now playing" },
+          ],
         },
         {
-          label: "Artwork", keys: "enrichment images",
-          desc: enrich.data ? artworkStatus(enrich.data, fmt, s.timeZone, s.clock) : "–",
-          render: () => enrich.data ? <div className="meter"><i style={{ width: `${(enrich.data.tracksDone / Math.max(1, enrich.data.tracksTotal)) * 100}%` }} /></div> : null,
+          title: "Look",
+          rows: [
+            { label: "Background", find: "mica wallpaper", ...seg("background", [{ value: "solid", label: "Solid" }, { value: "ambient", label: "Ambient" }, ...(source.kind === "tauri" || s.background === "mica" ? [{ value: "mica" as const, label: "Mica" }] : []), { value: "cover", label: "Cover art" }]) },
+            { label: "Glass", desc: "Blur behind the navigation, header and menus.", find: "acrylic transparency", ...seg("glass", [{ value: "off", label: "Off" }, { value: "subtle", label: "Subtle" }, { value: "full", label: "Full" }]) },
+            { label: "Spacing", find: "density compact", ...seg("density", [{ value: "comfortable", label: "Comfortable" }, { value: "compact", label: "Compact" }]) },
+            { ...slider("fontScale", "Text size", 90, 115, 5, "%"), find: "font scale" },
+            { ...slider("radius", "Corner rounding", 4, 20, 1, "px"), find: "radius" },
+            { label: "Motion", desc: "System follows your device's “reduce motion” setting.", find: "animation", ...seg("motion", [{ value: "system", label: "System" }, { value: "reduce", label: "Reduced" }, { value: "full", label: "Full" }]) },
+          ],
+        },
+      ],
+    },
+    {
+      id: "pages", title: "Pages", icon: "grid", about: "What Home, Top and Stats show, and in what order",
+      cards: [
+        {
+          title: "Everywhere",
+          rows: [
+            { label: "Open Trackr on", find: "launch default tab start", ...seg("defaultTab", [{ value: "home", label: "Home" }, { value: "top", label: "Top" }, { value: "stats", label: "Stats" }]) },
+            { label: "Rank by", desc: "You can still switch on each page.", find: "default ranking sort", ...seg("defaultRank", [{ value: "plays", label: "Streams" }, { value: "minutes", label: "Minutes" }]) },
+          ],
         },
         {
-          label: "Sync gaps", keys: "missing", full: (gaps.data?.length ?? 0) > 0,
-          desc: gaps.data?.length ? "Periods where the live sync may have missed plays. Re-import your export to fill them." : "No gaps found.",
-          render: () => gaps.data?.length ? (
-            <ul className="gaps">{gaps.data.map((g) => <li key={g.from}><Icon name="info" size={14} />{new Date(g.from).toLocaleString()} – {new Date(g.to).toLocaleString()}</li>)}</ul>
-          ) : null,
+          title: "Home",
+          rows: [
+            { label: "Period", ...seg("homePeriod", [{ value: "4w", label: "4 weeks" }, { value: "6m", label: "6 months" }, { value: "1y", label: "1 year" }]) },
+            { label: "Top list length", ...seg("homeListLength", [{ value: 5, label: "5" }, { value: 10, label: "10" }]) },
+            { label: "Modules", keys: ["homeModules"], desc: "Drag or use the arrows to reorder. The eye shows or hides one.", find: "hide layout", full: true, render: () => <Reorder list={s.homeModules} names={HOME_NAMES} onChange={(l) => set("homeModules", l)} /> },
+          ],
         },
-        ...(source.simulatePlay ? [{ label: "Simulate a new play", desc: "Demo only: adds a play now so you can watch every screen update.", render: () => <button className="btn" onClick={() => source.simulatePlay!()}>Add play</button> }] : []),
-        ...(source.backups || source.device ? [{
-          label: "Backup and restore", keys: "backup restore copy database download", full: true,
-          desc: source.backups ? "Backups are taken automatically before imports and upgrades, and on a schedule. Restoring backs up the current library first." : "Save a copy of this browser's library, or replace it with a copy from here or a desktop backup (stats-….db).",
-          render: () => <BackupPanel />,
-        }] : []),
+        {
+          title: "Top",
+          rows: [
+            { label: "View", ...seg("topView", [{ value: "list", label: "List" }, { value: "grid", label: "Grid" }]) },
+            tog("podium", "Podium for the top 3"),
+            { ...tog("showShareBars", "Share bars"), desc: "A faint bar behind each row, sized against #1." },
+            { ...tog("showRankChange", "Rank-change arrows"), desc: "Compares with the previous period of the same length." },
+            { label: "Lines on the running-total chart", find: "cumulative", ...seg("cumulativeTopN", [{ value: 3, label: "3" }, { value: 5, label: "5" }, { value: 8, label: "8" }]) },
+          ],
+        },
+        {
+          title: "Stats",
+          rows: [
+            { label: "Charts", keys: ["statsCharts"], desc: "A chart also hides itself when it would only have one bar.", find: "reorder hide layout", full: true, render: () => <Reorder list={s.statsCharts} names={CHART_NAMES} onChange={(l) => set("statsCharts", l)} /> },
+          ],
+        },
       ],
     },
     {
-      id: "cloud", title: "Sync server", icon: "link",
-      note: "Your own always-on server records plays every 15 minutes even when your devices are off, and keeps every device in step: plays, stream edits and settings. Text size, density, background and the sidebar stay per device.",
-      rows: [
-        { label: "Server", keys: "cloud sync worker cloudflare devices always on", full: true, render: () => <CloudPanel /> },
+      id: "counting", title: "Counting and time", icon: "clock", about: "What counts as a stream, dates and number formats",
+      cards: [
+        {
+          title: "What counts as a stream", note: "These change every number in the app.",
+          rows: [
+            { ...slider("minPlaySec", "Minimum play length", 0, 60, 5, "s"), desc: "Shorter plays don't count. Spotify itself uses 30 seconds.", find: "threshold seconds" },
+            { ...tog("includeEstimated", "Estimated plays"), desc: "Spotify doesn't say how long live plays lasted. They count as the full track, or the time since your previous play if that is shorter, until your next export import.", find: "api include" },
+            { ...tog("includeIncognito", "Private sessions"), find: "incognito include" },
+          ],
+        },
+        {
+          title: "Dates",
+          rows: [
+            { label: "Week starts on", ...seg("weekStart", [{ value: 1, label: "Monday" }, { value: 0, label: "Sunday" }]) },
+            { label: "Clock", ...seg("clock", [{ value: "24", label: "24-hour" }, { value: "12", label: "12-hour" }]) },
+            { label: "Time zone", desc: "The same on every device, with BST handled for you.", find: "timezone gmt bst", render: () => <span className="pill">UK time</span> },
+          ],
+        },
+        {
+          title: "Numbers",
+          rows: [
+            { label: "Show listening time in", desc: "Auto switches to hours above 6,000 minutes.", find: "duration unit", ...seg("durationUnit", [{ value: "auto", label: "Auto" }, { value: "minutes", label: "Minutes" }, { value: "hours", label: "Hours" }]) },
+            { label: "Average per day over", desc: "With all days, a week off lowers your average.", find: "mean", ...seg("avgBasis", [{ value: "calendar", label: "All days" }, { value: "active", label: "Listening days" }]) },
+            { label: "Number format", find: "thousands separator comma", ...seg("numberFormat", [{ value: "locale", label: "System" }, { value: "comma", label: "1,234" }, { value: "space", label: "1 234" }, { value: "plain", label: "1234" }]) },
+          ],
+        },
       ],
     },
     {
-      id: "spotify", title: "Spotify", icon: "link",
-      rows: [
-        { label: "Connection", render: () => source.spotify ? <button className="btn" onClick={() => source.spotify!.connect()}>Connect</button> : <span className="muted small">{source.kind === "web" ? "Connect to your sync server first" : "Desktop app only"}</span> },
-        ...(source.kind === "web" ? [] : [{ label: "Sync every", keys: "poll interval", desc: "Only used when no sync server is connected.", render: slider("pollMinutes", 5, 60, 5, " min") }]),
-        { label: "Now playing refresh", desc: "How often to ask Spotify while the window is visible. It slows to 60 s when hidden.", adv: true, render: slider("nowPlayingSec", 3, 30, 1, " s") },
+      id: "insights", title: "Insights", icon: "bulb", about: "List lengths, minimum streams and sessions",
+      cards: [
+        {
+          title: "Lists",
+          rows: [
+            { label: "Rows before “Show more”", find: "list length", ...seg("insightListLength", [{ value: 3, label: "3" }, { value: 5, label: "5" }, { value: 10, label: "10" }]) },
+            { ...slider("sessionGapMin", "A session ends after", 5, 120, 5, "min"), desc: "Minutes of silence before the next play starts a new session.", find: "session gap break" },
+            { ...slider("anniversaryWindowDays", "On this day looks ahead", 0, 60, 1, "days"), desc: "Used when nothing has an anniversary today.", find: "anniversary" },
+          ],
+        },
+        {
+          title: "Minimum streams to be listed", note: "Keeps one-offs out of the gap, average and date lists.",
+          rows: [
+            { ...slider("notableArtist", "Artists", 1, 200, 1, "streams"), find: "notable threshold" },
+            { ...slider("notableAlbum", "Albums", 1, 200, 1, "streams"), find: "notable threshold" },
+            { ...slider("notableTrack", "Tracks", 1, 100, 1, "streams"), find: "notable threshold" },
+            { ...slider("zMinAvg", "Unusual artists", 0.5, 10, 0.5, "a month"), desc: "Average streams a month an artist needs for the unusual-artist chart.", find: "z score threshold" },
+          ],
+        },
+        {
+          title: "Bar chart race",
+          rows: [
+            { label: "Bars", find: "race size", ...seg("raceTopN", [{ value: 5, label: "5" }, { value: 10, label: "10" }, { value: 15, label: "15" }]) },
+            { ...slider("raceFrameMs", "Time per step", 200, 2000, 100, "ms"), desc: "At normal speed.", find: "race pace speed" },
+          ],
+        },
       ],
     },
-    ...(source.system ? [{
-      id: "system", title: "System", icon: "settings" as const,
-      rows: [
-        ...(source.updates ? [{ label: "Updates", desc: "Trackr checks GitHub for a new version every few hours and offers it at the top of the window. Updates are signed; anything else is refused.", keys: "update version upgrade release", render: () => <UpdatesRow /> }] : []),
-        { label: "Start with Windows", desc: "Opens Trackr minimised when you sign in to Windows.", keys: "autostart startup login boot", render: () => <AutostartToggle /> },
-        { label: "Minimise to tray", desc: "Closing the window keeps Trackr running in the system tray, so now playing and sync carry on. Quit from the tray icon.", keys: "tray close background", render: tog("closeToTray") },
+    {
+      id: "library", title: "Library", icon: "disc", about: "Import, edit, back up and restore your history",
+      cards: [
+        {
+          title: "Your history",
+          rows: [
+            {
+              label: "Import from Spotify", find: "export json zip folder extended streaming history",
+              desc: source.kind === "web" ? "The zip from Spotify's “Extended streaming history” email, or the JSON files in it. Duplicates are skipped." : "Your “Extended streaming history” folder from Spotify. Duplicates are skipped.",
+              render: () => <ImportButton />,
+            },
+            {
+              label: "Edit library", desc: "Fix or delete streams and merge duplicates. Every change can be undone.", find: "remove plays history remaster deluxe tracks albums artists editor",
+              render: () => source.edits ? <a className="btn" href="#/streams">Open editor</a> : <span className="muted small">Not available</span>,
+            },
+            { ...tog("confirmSingleDelete", "Ask before deleting one stream"), desc: "Deleting several always asks.", find: "confirm edit" },
+            { label: "Add a test play", hidden: !source.simulatePlay, desc: "Demo only. Adds a play now so you can watch every screen update.", find: "simulate", render: () => <button className="btn" onClick={() => source.simulatePlay!()}>Add play</button> },
+          ],
+        },
+        {
+          title: "Health",
+          rows: [
+            {
+              label: "Artwork", find: "enrichment images", desc: enrich.data ? artworkStatus(enrich.data, fmt, s.timeZone, s.clock) : "–",
+              render: () => enrich.data ? <div className="meter"><i style={{ width: `${(enrich.data.tracksDone / Math.max(1, enrich.data.tracksTotal)) * 100}%` }} /></div> : null,
+            },
+            {
+              label: "Missing plays", find: "sync gaps", full: (gaps.data?.length ?? 0) > 0,
+              desc: gaps.data?.length ? "Live sync may have missed plays in these periods. Import a new export to fill them." : "No gaps found.",
+              render: () => gaps.data?.length ? (
+                <ul className="gaps">{gaps.data.map((g) => <li key={g.from}><Icon name="info" size={14} />{new Date(g.from).toLocaleString()} – {new Date(g.to).toLocaleString()}</li>)}</ul>
+              ) : null,
+            },
+          ],
+        },
+        {
+          title: "Backups",
+          rows: [
+            {
+              label: "Backup and restore", hidden: !source.backups && !source.device, find: "copy database download", full: true,
+              desc: source.backups ? "Made automatically on a schedule and before imports and upgrades. Restoring backs up the current library first." : "Save a copy of this browser's library, or replace it with a copy from here or a desktop backup (stats-….db).",
+              render: () => <BackupPanel />,
+            },
+          ],
+        },
       ],
-    }] : []),
+    },
+    {
+      id: "sync", title: "Sync and devices", icon: "refresh", about: "Your server, Spotify sign-in and paired devices",
+      cards: [
+        {
+          title: "Sync server", note: "Records plays even when your devices are off, and keeps plays, edits and settings the same everywhere. Text size, spacing and background stay per device.",
+          rows: [
+            { label: "Server", find: "cloud worker cloudflare pair phone qr always on spotify connect sign in", full: true, render: () => <CloudPanel /> },
+          ],
+        },
+        {
+          title: "Spotify",
+          rows: [
+            { label: "Spotify account", hidden: !direct || !source.spotify, find: "connect sign in", render: () => <button className="btn" onClick={() => source.spotify!.connect()}>Connect</button> },
+            { ...slider("pollMinutes", "Check for new plays every", 5, 60, 5, "min"), hidden: !direct, find: "poll interval sync" },
+            { ...slider("nowPlayingSec", "Refresh now playing every", 3, 30, 1, "s"), hidden: source.kind !== "tauri", desc: "While the window is visible. It slows to 60 seconds when hidden." },
+          ],
+        },
+        {
+          title: "This device",
+          rows: [
+            { label: "Storage", hidden: !source.device, find: "diagnostics erase browser", full: true, render: () => <DevicePanel /> },
+          ],
+        },
+      ],
+    },
+    {
+      id: "app", title: "App", icon: "settings", about: source.system ? "Updates, start-up, tray and resetting" : "About this copy and resetting",
+      cards: [
+        {
+          title: "Windows",
+          rows: [
+            { label: "Updates", hidden: !source.system || !source.updates, desc: "Checked every few hours. A new version is offered at the top of the window.", find: "version upgrade release", render: () => <UpdatesRow /> },
+            { label: "Start with Windows", hidden: !source.system, desc: "Opens minimised when you sign in.", find: "autostart startup login boot", render: () => <AutostartToggle /> },
+            { ...tog("closeToTray", "Keep running in the tray"), hidden: !source.system, desc: "Closing the window leaves Trackr syncing. Quit from the tray icon.", find: "minimise close background" },
+          ],
+        },
+        {
+          title: "About",
+          rows: [
+            { label: "Library in use", desc: source.label, find: "source data", render: () => <span className={`pill ${source.kind === "demo" ? "warn" : ""}`}>{source.kind === "demo" ? "Demo" : "Your library"}</span> },
+            { label: "Reset all settings", desc: "Puts every setting back to its default. Your library isn't touched.", find: "defaults restore", render: () => <button className="btn" onClick={() => reset(Object.keys(DEFAULTS) as Key[], "All settings reset")}>Reset all</button> },
+          ],
+        },
+      ],
+    },
   ];
+  const sections = all.map((sec) => ({ ...sec, cards: sec.cards.map((c) => ({ ...c, rows: c.rows.filter((r) => !r.hidden) })).filter((c) => c.rows.length) }));
 
-  const needle = q.trim().toLowerCase();
-  const match = (g: Group, r: Row) => !needle || `${g.title} ${r.label} ${r.keys ?? ""} ${typeof r.desc === "string" ? r.desc : ""}`.toLowerCase().includes(needle);
+  const changedKeys = (rows: Row[]) => rows.flatMap((r) => r.keys ?? []).filter((k) => !same(s[k], DEFAULTS[k]));
+  const reset = (keys: Key[], msg: string) => {
+    const pick = (from: S) => Object.fromEntries(keys.map((k) => [k, from[k]])) as Partial<S>;
+    setUndo({ msg, before: pick(s) });
+    patch(pick(DEFAULTS));
+  };
 
+  // Every word has to match somewhere in the row, its card or its section.
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const searching = words.length > 0;
+  const match = (sec: Section, c: CardDef, r: Row) => {
+    const text = `${sec.title} ${c.title} ${r.label} ${r.find ?? ""} ${typeof r.desc === "string" ? r.desc : ""}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  };
+  const hits = searching ? sections.map((sec) => ({ ...sec, cards: sec.cards.map((c) => ({ ...c, rows: c.rows.filter((r) => match(sec, c, r)) })).filter((c) => c.rows.length) })).filter((sec) => sec.cards.length) : [];
+
+  const picked = sections.find((x) => x.id === route.path[1]);
+  const open = picked ?? (wide ? sections[0] : undefined);
+
+  // Links such as #/settings/insights?at=sessionGapMin point at one row.
+  const at = route.query.get("at");
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (at) body.current?.querySelector(`[data-keys~="${CSS.escape(at)}"]`)?.scrollIntoView({ block: "center" });
+  }, [at, open?.id]);
+
+  const row = (r: Row) => {
+    const changed = changedKeys([r]);
+    return (
+      <div key={r.label} data-keys={r.keys?.join(" ")} className={`set-row ${r.full ? "full" : ""} ${at && r.keys?.includes(at as Key) ? "at" : ""}`}>
+        <div className="set-l">
+          <span>
+            {r.label}
+            {changed.length > 0 && <button className="set-undo" onClick={() => reset(changed, `${r.label} reset`)} title="Changed. Click to reset" aria-label={`Reset ${r.label}`}><Icon name="undo" size={13} /></button>}
+          </span>
+          {r.desc && <small>{r.desc}</small>}
+        </div>
+        <div className="set-c">{r.render()}</div>
+      </div>
+    );
+  };
+  const nav = (
+    <nav className={wide ? "set-nav" : "set-nav list card nopad"} aria-label="Settings sections">
+      {sections.map((x) => (
+        <a key={x.id} href={href(["settings", x.id])} className={!searching && open?.id === x.id ? "on" : ""} aria-current={!searching && open?.id === x.id ? "page" : undefined} onClick={() => setQ("")}>
+          <Icon name={x.icon} size={18} />
+          <span>{x.title}{!wide && <small>{x.about}</small>}</span>
+          {!wide && <Icon name="chevron" size={16} className="set-go" />}
+        </a>
+      ))}
+    </nav>
+  );
+  const openChanged = open ? changedKeys(open.cards.flatMap((c) => c.rows)) : [];
+  const resetSection = openChanged.length > 0 && !searching && (
+    <button className="link-btn" onClick={() => reset(openChanged, `${open!.title} reset`)}>Reset section</button>
+  );
+
+  const phoneSection = !wide && open && !searching;
   return (
     <>
-      <Header title="Settings" sub="Changes apply instantly" showControls={false}
-        right={<div className="search-in"><Icon name="search" size={15} /><input placeholder="Search settings" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search settings" /></div>} />
-      <div className="page settings">
-        {groups.map((g) => {
-          const rows = g.rows.filter((r) => match(g, r));
-          if (!rows.length) return null;
-          const basic = needle ? rows : rows.filter((r) => !r.adv);
-          const more = needle ? [] : rows.filter((r) => r.adv);
-          const open = adv[g.id];
-          return (
-            <Card key={g.id} className="set-group" title={<><Icon name={g.icon} size={16} /> {g.title}</>}
-              action={g.id in GROUPS ? <button className="link-btn" onClick={() => resetGroup(g.id as keyof typeof GROUPS)}>Reset to default</button> : undefined}>
-              {g.note && <p className={`set-note ${g.id === "counting" && countingChanged ? "warn" : ""}`}>{g.note}</p>}
-              {[...basic, ...(open ? more : [])].map((r) => (
-                <div key={r.label} className={`set-row ${r.full ? "full" : ""}`}>
-                  <div className="set-l"><span>{r.label}</span>{r.desc && <small>{r.desc}</small>}</div>
-                  <div className="set-c">{r.render()}</div>
-                </div>
+      <Header title={phoneSection ? open.title : "Settings"} sub={phoneSection ? open.about : "Changes save as you make them"} showControls={false} back={!!phoneSection}
+        right={phoneSection ? resetSection : <div className="search-in"><Icon name="search" size={15} /><input placeholder="Search settings" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQ("")} aria-label="Search settings" />{q && <button onClick={() => setQ("")} aria-label="Clear search"><Icon name="x" size={14} /></button>}</div>} />
+      <div className={`page settings ${wide ? "wide" : ""}`}>
+        {(wide || (!open && !searching)) && nav}
+        <div className="set-body" ref={body}>
+          {searching ? (
+            hits.length ? hits.flatMap((sec) => sec.cards.map((c) => (
+              <Card key={sec.id + c.title} className="set-group" title={<><Icon name={sec.icon} size={16} /> {sec.title} · {c.title}</>} action={<a className="link-btn" href={href(["settings", sec.id])} onClick={() => setQ("")}>Open section</a>}>
+                {c.rows.map(row)}
+              </Card>
+            ))) : <Empty icon="search" title={`Nothing matches “${q.trim()}”`} />
+          ) : open && (
+            <>
+              {wide && <div className="set-head"><div><h2>{open.title}</h2><p>{open.about}</p></div>{resetSection}</div>}
+              {open.cards.map((c) => (
+                <Card key={c.title} className="set-group" title={c.title}>
+                  {c.note && <p className="set-note">{c.note}</p>}
+                  {c.rows.map(row)}
+                </Card>
               ))}
-              {more.length > 0 && (
-                <button className="adv-btn" onClick={() => setAdv((a) => ({ ...a, [g.id]: !open }))} aria-expanded={!!open}>
-                  <Icon name={open ? "up" : "down"} size={14} /> {open ? "Fewer options" : `Advanced (${more.length})`}
-                </button>
-              )}
-            </Card>
-          );
-        })}
+            </>
+          )}
+        </div>
       </div>
+      {undo && (
+        <div className="toast glass-pop" role="status">
+          <Icon name="check" size={16} />
+          <span>{undo.msg}</span>
+          <button className="btn sm" onClick={() => { patch(undo.before); setUndo(null); }}><Icon name="undo" size={14} /> Undo</button>
+          <button className="icon-btn sm" onClick={() => setUndo(null)} aria-label="Dismiss"><Icon name="x" size={14} /></button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function AccentPicker() {
+  const { settings: s, set, accent } = useSettings();
+  // Only while typing; otherwise the box follows the setting, including after a reset.
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? s.accent;
+  const type = (raw: string) => {
+    setDraft(raw);
+    const v = raw.startsWith("#") ? raw : "#" + raw;
+    if (parseHex(v) && v.length === 7) set("accent", v.toLowerCase());
+  };
+  return (
+    <div className="accent-pick">
+      <div className="swatches">
+        {PRESETS.map((p) => (
+          <button key={p.hex} className={`swatch ${s.accent.toLowerCase() === p.hex ? "on" : ""}`} style={{ background: p.hex }} title={p.name} aria-label={p.name} aria-pressed={s.accent.toLowerCase() === p.hex} onClick={() => set("accent", p.hex)}>
+            {s.accent.toLowerCase() === p.hex && <Icon name="check" size={14} />}
+          </button>
+        ))}
+      </div>
+      <div className="hex">
+        <label className="hex-eye" title="Pick any colour">
+          <input type="color" value={s.accent} onChange={(e) => set("accent", e.target.value)} aria-label="Colour picker" />
+          <span style={{ background: s.accent }} />
+        </label>
+        <input className={`input ${parseHex(shown) ? "" : "bad"}`} value={shown} spellCheck={false} maxLength={7} aria-label="Hex colour" onChange={(e) => type(e.target.value)} onBlur={() => setDraft(null)} />
+        <div className="ramp" aria-hidden="true">{accent.ramp.map((c) => <i key={c} style={{ background: c }} />)}</div>
+      </div>
+    </div>
+  );
+}
+
+/** A slider with a box beside it for typing the exact number. */
+function Slider({ label, value, min, max, step, unit, onChange }: { label: string; value: number; min: number; max: number; step: number; unit: string; onChange: (v: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    const n = Number(draft);
+    if (draft?.trim() && Number.isFinite(n)) onChange(Number(Math.min(max, Math.max(min, Math.round(n / step) * step)).toFixed(2)));
+    setDraft(null);
+  };
+  return (
+    <div className="slider">
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} aria-valuetext={`${value} ${unit}`} />
+      <label className="slider-n">
+        <input className="num" inputMode="decimal" value={draft ?? String(value)} aria-label={`${label}, exact value`} onFocus={(e) => e.target.select()} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") setDraft(null); }} />
+        <span>{unit}</span>
+      </label>
+    </div>
+  );
+}
+
+function ImportButton() {
+  const { source } = useData();
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!source.importExport) return <span className="muted small">Not in the demo</span>;
+  return (
+    <>
+      {msg && <span className="small muted set-msg" role="status">{msg}</span>}
+      <button className="btn" disabled={busy} onClick={async () => {
+        setBusy(true);
+        setMsg(null);
+        try { setMsg(await source.importExport!()); }
+        catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+        setBusy(false);
+      }}>{source.kind === "web" ? "Choose file…" : "Choose folder…"}</button>
     </>
   );
 }
@@ -295,7 +520,7 @@ function Reorder<T extends string>({ list, names, onChange }: { list: { id: T; o
   );
 }
 
-/** Settings → Sync server: connect this device to the always-on server and show its health. */
+/** Settings → Sync and devices: connect this device to the always-on server and show its health. */
 function CloudPanel() {
   const { source } = useData();
   const [nonce, setNonce] = useState(0);
@@ -361,7 +586,7 @@ function CloudPanel() {
   );
 }
 
-/** Settings → Data → This device (web app): storage, versions, download, erase. */
+/** Settings → Sync and devices → This device (web app): storage, versions, download, erase. */
 function DevicePanel() {
   const { source } = useData();
   const info = useQuery(["device-info"], () => source.device!.info());
@@ -426,7 +651,7 @@ function AutostartToggle() {
   return (
     <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
       {err && <span className="small muted">{err}</span>}
-      <Toggle checked={!!q.data} onChange={async (v) => {
+      <Toggle label="Start with Windows" checked={!!q.data} onChange={async (v) => {
         setErr(null);
         try { await source.system!.autostart.set(v); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
         setNonce((n) => n + 1);
@@ -497,7 +722,7 @@ function BackupPanel() {
   );
 }
 
-/** Settings → Sync server: add a phone or browser by QR code, and remove devices. */
+/** Settings → Sync and devices: add a phone or browser by QR code, and remove devices. */
 function Devices() {
   const { source } = useData();
   const [nonce, setNonce] = useState(0);
