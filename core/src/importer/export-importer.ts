@@ -2,6 +2,7 @@ import { APPLY_EDITS } from "../edits/edits.js";
 import { BUMP_DATA_REV, buildInsertMany, insertMany, type DbAdapter, type SqlValue, type Stmt } from "../db/adapter.js";
 import { LocalTimeConverter } from "../util/time.js";
 import { platformFamily } from "../util/platform.js";
+import { SHORTEN_LIVE_PLAYS } from "../spotify/live-minutes.js";
 import { DEFAULT_DEDUP_TOLERANCE_MS, removeApiPlaysCoveredByExportStmt } from "./dedup.js";
 
 /** One file of Spotify's "Extended streaming history" export. */
@@ -314,6 +315,8 @@ async function runImport(db: DbAdapter, files: readonly ExportFile[], opts: Impo
     ...episodeStmts,
     ...(dedupStmt ? [dedupStmt] : []),
     { sql: "DELETE FROM import_staging WHERE import_id = ?", params: [importId] },
+    // The imported plays can show that a remaining live play was cut short.
+    SHORTEN_LIVE_PLAYS,
     // Manual deletions/edits must survive a re-import (see edits/edits.ts).
     ...APPLY_EDITS,
     BUMP_DATA_REV,

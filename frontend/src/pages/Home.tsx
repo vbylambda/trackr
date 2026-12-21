@@ -232,7 +232,7 @@ function RecentCard() {
               <a href={links.track(p.trackKey)}>
                 <Art src={p.imageSmall} name={p.name} size={36} />
                 <span className="rank-t"><span className="rank-name">{p.name}</span><span className="rank-sub">{p.artistName}</span></span>
-                {p.estimated ? <span className="badge" title="From the Spotify API: minutes are estimated as the full track length until your next export import">est.</span> : null}
+                {p.estimated ? <span className="badge" title="Spotify doesn't say how long live plays lasted. This is the track's length, or less if the previous play ended too recently, until your next export import">est.</span> : null}
                 <time className="muted num" dateTime={new Date(p.ts).toISOString()} title={new Date(p.ts).toLocaleString()}>{fmt.rel(p.ts)}</time>
               </a>
             </li>

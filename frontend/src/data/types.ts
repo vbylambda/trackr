@@ -106,12 +106,17 @@ export interface ArtistDetail {
   artistId: string | null;
   imageUrl: string | null;
   genres: string[];
+  /** plays, ms and tracks include tracks the artist is only featured on. */
   plays: number;
   ms: number;
   tracks: number;
+  /** The part of plays and ms where the artist is featured, not the main artist. */
+  featuredPlays: number;
+  featuredMs: number;
   firstTs: number | null;
   lastTs: number | null;
-  topTracks: TopTrack[];
+  /** featured: 1 when the artist is only featured on the track. */
+  topTracks: (TopTrack & { featured: number })[];
 }
 
 export interface TrackDetail {

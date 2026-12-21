@@ -4,6 +4,7 @@ import { kvGet } from "../db/schema.js";
 import { DEFAULT_DEDUP_TOLERANCE_MS, exportMatchesApi } from "../importer/dedup.js";
 import { LocalTimeConverter } from "../util/time.js";
 import type { PlayHistory, SpotifyClient, Track } from "./client.js";
+import { SHORTEN_LIVE_PLAYS } from "./live-minutes.js";
 import { trackMetadataStatements } from "./metadata.js";
 
 export interface SyncResult {
@@ -73,7 +74,8 @@ export interface IngestOptions {
  * into the database in ONE transaction: metadata, plays, the last-seen
  * marker, the log row and `extra` land together or not at all.
  *
- * ms_played is estimated as the track's duration (flagged ms_estimated = 1).
+ * ms_played is estimated (flagged ms_estimated = 1) as the track's duration,
+ * or less when the previous play ended too recently for that.
  * A play already present from an export (within the dedup tolerance) is not
  * inserted again, and a play already present from the API is ignored by the
  * unique constraint, so ingesting the same items twice changes nothing.
@@ -145,14 +147,16 @@ export async function ingestPlayHistory(db: DbAdapter, rawItems: readonly PlayHi
   // The log only needs recent history; gap rows are kept for the UI.
   stmts.push({ sql: `DELETE FROM sync_log WHERE gap_from IS NULL AND sync_id <= (SELECT MAX(sync_id) FROM sync_log) - ${SYNC_LOG_KEEP}` });
   stmts.push(...(opts.extra ?? []));
-  // Plays deleted or edited by hand must not come back (see edits/edits.ts).
   const editsFrom = stmts.length;
+  // Before the edits, so it sees every play Spotify listed (see live-minutes.ts).
+  stmts.push(SHORTEN_LIVE_PLAYS);
+  // Plays deleted or edited by hand must not come back (see edits/edits.ts).
   stmts.push(...APPLY_EDITS);
 
   const results = await db.transaction(stmts);
   const inserted = playIdx.reduce((n, i) => n + results[i]!.changes, 0);
   // Statements that touch stats data: metadata and plays (everything before
-  // the kv/log rows) and APPLY_EDITS. Upserts there only report a change
+  // the kv/log rows) the length correction and APPLY_EDITS. Upserts there only report a change
   // when a value differs (see metadata.ts).
   const dataChanges = results.slice(0, playIdx.at(-1)! + 1).reduce((n, r) => n + r.changes, 0) + results.slice(editsFrom).reduce((n, r) => n + r.changes, 0);
   if (inserted) {

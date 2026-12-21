@@ -13,6 +13,7 @@ export * from "./spotify/auth.js";
 export * from "./spotify/client.js";
 export * from "./spotify/metadata.js";
 export * from "./spotify/sync.js";
+export * from "./spotify/live-minutes.js";
 export * from "./spotify/enrichment.js";
 export * from "./util/time.js";
 export * from "./util/platform.js";
